@@ -115,11 +115,11 @@ async function generateContentWithRetry(
 ) {
   const client = getGeminiClient();
   const modelsToTry = Array.from(new Set([
-    params.model || "gemini-3.1-flash-lite",
-    "gemini-3.1-flash-lite",
-    "gemini-3.7-flash",
-    "gemini-3.1-pro-preview",
-    "gemini-flash-latest",
+    params.model || "gemini-2.5-flash",
+    "gemini-2.5-flash",
+    "gemini-2.5-pro",
+    "gemini-2.0-flash",
+    "gemini-1.5-flash",
   ]));
   
   let lastError: any = null;
@@ -273,8 +273,8 @@ async function startServer() {
   app.use('/api/login', authLimiter);
 
   // Safe request limits to protect Node.js heap memory under high concurrency
-  app.use(express.json({ limit: '25mb' }));
-  app.use(express.urlencoded({ limit: '25mb', extended: true }));
+  app.use(express.json({ limit: '100mb' }));
+  app.use(express.urlencoded({ limit: '100mb', extended: true }));
 
   // 1. Security Headers, Request Tracing & Full CORS Middleware (Supports Web and Capacitor Mobile Apps)
   app.use((req, res, next) => {
@@ -4758,12 +4758,14 @@ async function startServer() {
 
   app.post(["/api/gemini/extract", "/api/worker/ai/extract"], async (req, res) => {
     const { base64Data, mimeType = "image/jpeg", extractedText } = req.body;
-    if (!process.env.GEMINI_API_KEY) {
-      return res.status(500).json({ error: "GEMINI_API_KEY is not set" });
+    if (!process.env.OPENROUTER_API_KEY && !process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ error: "Neither OPENROUTER_API_KEY nor GEMINI_API_KEY is configured." });
     }
 
     try {
-      const cleanBase64 = base64Data.split(',')[1] || base64Data;
+      const cleanBase64 = typeof base64Data === 'string'
+        ? (base64Data.includes(',') ? base64Data.split(',')[1] : base64Data)
+        : "";
       
       const prompt = `
     أنت محلل بنية هيكلية (Structural Analyzer) ومحول عرض ذكي (Smart Presentation Converter).
@@ -4800,10 +4802,9 @@ async function startServer() {
           "title": "عنوان رئيسي للصفحة المطول",
           "subtitle": "عنوان فرعي أو وصف مبسط",
           "objectives": ["أهداف موجودة في الصفحة إن وجدت"],
-          "coreConcepts": ["مفاهيم واسماء رئيسية في المفردات"],
           "structuredContent": [
             {
-              "type": "heading" | "paragraph" | "example" | "note" | "warning" | "question" | "law" | "table" | "vocabulary",
+              "type": "paragraph",
               "title": "عنوان اختياري للكتلة (مثال: مثال 1، ملاحظة هامة، النقطة 1)",
               "content": "النص الأصلي الحرفي الكامل للكتلة",
               "questionText": "نص السؤال في حال كان النوع question",
@@ -5087,8 +5088,8 @@ async function startServer() {
 
   app.post(["/api/gemini/radar", "/api/worker/ai/radar"], async (req, res) => {
     const { content } = req.body;
-    if (!process.env.GEMINI_API_KEY) {
-      return res.status(500).json({ error: "GEMINI_API_KEY is not set" });
+    if (!process.env.OPENROUTER_API_KEY && !process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ error: "API key is not configured" });
     }
 
     try {
@@ -5114,8 +5115,8 @@ async function startServer() {
 
   app.post(["/api/gemini/mock-exam", "/api/worker/ai/mock-exam", "/api/generate-mock-exam"], async (req, res) => {
     const { content, subject } = req.body;
-    if (!process.env.GEMINI_API_KEY) {
-      return res.status(500).json({ error: "GEMINI_API_KEY is not set" });
+    if (!process.env.OPENROUTER_API_KEY && !process.env.GEMINI_API_KEY) {
+      return res.status(500).json({ error: "API key is not configured" });
     }
 
     try {
@@ -5408,7 +5409,7 @@ async function startServer() {
 
     async function sendChatWithRetry(maxRetries = 3) {
       const client = getGeminiClient();
-      const modelsToTry = ["gemini-3.1-flash-lite", "gemini-3.7-flash", "gemini-3.1-pro-preview", "gemini-flash-latest"];
+      const modelsToTry = ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash", "gemini-1.5-flash"];
       let lastChatError: any = null;
 
       for (const currentModel of modelsToTry) {
@@ -9936,6 +9937,9 @@ async function startServer() {
             }
           }
 
+          const grade = acc.grade ? String(acc.grade).trim() : '';
+          const section = acc.section ? String(acc.section).trim() : '';
+
           // Mirror to firestore_docs collection parent_accounts
           try {
             await db.insert(firestore_docs).values({
@@ -9947,6 +9951,8 @@ async function startServer() {
                 zeroPhone: zero7Phone,
                 username: cleanPhone,
                 password,
+                grade,
+                section,
                 role: 'parent',
                 createdAt: new Date().toISOString(),
                 isActive: true
@@ -9962,6 +9968,8 @@ async function startServer() {
                   zeroPhone: zero7Phone,
                   username: cleanPhone,
                   password,
+                  grade,
+                  section,
                   role: 'parent',
                   createdAt: new Date().toISOString(),
                   isActive: true
@@ -9978,14 +9986,24 @@ async function startServer() {
       // Automatically update all historical Excel upload entries where these phone numbers exist
       try {
         const phoneToNameMap = new Map<string, string>();
+        const phoneToGradeMap = new Map<string, string>();
+        const phoneToSectionMap = new Map<string, string>();
         accounts.forEach((acc: any) => {
           const p = String(acc.phone || acc.formattedPhone || '').replace(/^0+/, '').replace(/^\+964/, '');
-          if (p && acc.studentName && !/^\d+$/.test(acc.studentName)) {
-            phoneToNameMap.set(p, acc.studentName);
+          if (p) {
+            if (acc.studentName && !/^\d+$/.test(acc.studentName)) {
+              phoneToNameMap.set(p, acc.studentName);
+            }
+            if (acc.grade) {
+              phoneToGradeMap.set(p, String(acc.grade).trim());
+            }
+            if (acc.section) {
+              phoneToSectionMap.set(p, String(acc.section).trim());
+            }
           }
         });
 
-        if (phoneToNameMap.size > 0) {
+        if (phoneToNameMap.size > 0 || phoneToGradeMap.size > 0) {
           const historyDocs = await db.select().from(firestore_docs).where(ilike(firestore_docs.path, 'parent_excel_uploads/%'));
           for (const doc of historyDocs) {
             const data = doc.data;
@@ -9993,11 +10011,20 @@ async function startServer() {
               let modified = false;
               const updatedAccounts = data.accounts.map((acc: any) => {
                 const accPhone = String(acc.formattedPhone || acc.phone || acc.rawPhone || '').replace(/^0+/, '').replace(/^\+964/, '');
+                let nextAcc = { ...acc };
                 if (phoneToNameMap.has(accPhone)) {
                   modified = true;
-                  return { ...acc, studentName: phoneToNameMap.get(accPhone) };
+                  nextAcc.studentName = phoneToNameMap.get(accPhone);
                 }
-                return acc;
+                if (phoneToGradeMap.has(accPhone)) {
+                  modified = true;
+                  nextAcc.grade = phoneToGradeMap.get(accPhone);
+                }
+                if (phoneToSectionMap.has(accPhone)) {
+                  modified = true;
+                  nextAcc.section = phoneToSectionMap.get(accPhone);
+                }
+                return nextAcc;
               });
 
               if (modified) {
@@ -10036,7 +10063,22 @@ async function startServer() {
       const isGradeStr = (s: string) => {
         if (!s) return false;
         const c = s.replace(/[أإآ]/g, 'ا').toLowerCase();
-        return c.includes('ابتدائي') || c.includes('صف') || c === 'الاول' || c === 'الثاني' || c === 'الثالث' || c === 'الرابع' || c === 'الخامس' || c === 'السادس';
+        return (
+          c.includes('ابتدائي') ||
+          c.includes('متوسط') ||
+          c.includes('اعدادي') ||
+          c.includes('علمي') ||
+          c.includes('ادبي') ||
+          c.includes('احيائي') ||
+          c.includes('تطبيقي') ||
+          c.includes('صف') ||
+          c === 'الاول' ||
+          c === 'الثاني' ||
+          c === 'الثالث' ||
+          c === 'الرابع' ||
+          c === 'الخامس' ||
+          c === 'السادس'
+        );
       };
 
       for (const item of updates) {
@@ -10117,17 +10159,23 @@ async function startServer() {
             });
 
             if (modified) {
-              // Sort accounts strictly starting from 1st Grade to 6th Grade, then studentName
+              // Sort accounts strictly by stage and grade order, then studentName
               const getGradeOrder = (g?: string) => {
                 if (!g) return 99;
                 const c = String(g).replace(/[أإآ]/g, 'ا').toLowerCase();
-                if (c.includes('اول') || c === '1' || c === '١') return 1;
-                if (c.includes('ثاني') || c === '2' || c === '٢') return 2;
-                if (c.includes('ثالث') || c === '3' || c === '٣') return 3;
-                if (c.includes('رابع') || c === '4' || c === '٤') return 4;
-                if (c.includes('خامس') || c === '5' || c === '٥') return 5;
-                if (c.includes('سادس') || c === '6' || c === '٦') return 6;
-                return 99;
+                const isInt = c.includes('متوسط');
+                const isPrep = c.includes('اعدادي') || c.includes('ثانوي') || c.includes('علمي') || c.includes('ادبي') || c.includes('احيائي') || c.includes('تطبيقي');
+                let num = 99;
+                if (c.includes('اول') || c === '1' || c === '١') num = 1;
+                else if (c.includes('ثاني') || c === '2' || c === '٢') num = 2;
+                else if (c.includes('ثالث') || c === '3' || c === '٣') num = 3;
+                else if (c.includes('رابع') || c === '4' || c === '٤') num = 4;
+                else if (c.includes('خامس') || c === '5' || c === '٥') num = 5;
+                else if (c.includes('سادس') || c === '6' || c === '٦') num = 6;
+                if (num === 99) return 99;
+                if (isInt) return 6 + num;
+                if (isPrep) return 9 + num;
+                return num;
               };
 
               updatedAccounts.sort((a: any, b: any) => {

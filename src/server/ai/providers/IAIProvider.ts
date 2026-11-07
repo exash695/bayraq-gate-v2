@@ -3,6 +3,8 @@ export interface AIRequest {
   base64Data?: string;
   mimeType?: string;
   responseFormat?: 'json' | 'text';
+  endpointName?: string;
+  targetModelFamily?: 'claude' | 'standard';
 }
 
 export interface IAIProvider {

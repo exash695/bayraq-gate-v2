@@ -132,4 +132,5 @@ export type PlatformTab =
   | "questions_bank"
   | "ai_assistant"
   | "announcements"
-  | "dev_dashboard";
+  | "dev_dashboard"
+  | "living_book";

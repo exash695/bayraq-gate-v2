@@ -178,6 +178,7 @@ import { TeacherQuestionBank } from "./TeacherQuestionBank";
 import { TeacherAttendanceTab } from "./TeacherAttendanceTab";
 import DevDashboard from "./DevDashboard";
 import { AnnouncementsCenterTab } from "./SchoolPlatform/AnnouncementsCenterTab";
+import { LivingBookStudio } from "./LivingBook3D/LivingBookStudio";
 import { AdminSectionErrorBoundary } from "./AdminSectionErrorBoundary";
 
 import { VerticalScrollPicker } from "./SchoolPlatform/VerticalScrollPicker";
@@ -812,6 +813,7 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
 
   const rawTabs = [
     { id: "feed", name: "الساحة", icon: LayoutGrid },
+    { id: "living_book", name: "الكتاب الحي 🌌", icon: Sparkles },
     ...(isTeacher || userProfile?.role === "admin"
       ? [
           { id: "attendance", name: "رصد الحضور", icon: UserCheck, cap: "enter_attendance" },
@@ -7141,6 +7143,7 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
         schedule: "الجدول المدرسي",
         excellence: "لوحة التميز والفرسان",
         ai_assistant: "مساعد الذكاء الاصطناعي",
+        living_book: "الكتاب الحي التفاعلي 🌌",
       };
       const currentTabName = tabNamesMap[activeTab] || "هذا القسم";
 
@@ -7507,6 +7510,21 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
       
       case "dev_dashboard":
         return <DevDashboard schoolId={resolvedSchoolId} userProfile={userProfile} showToast={showToast} />;
+
+      case "living_book":
+        return (
+          <div className="flex-1 flex flex-col h-full overflow-y-auto no-scrollbar p-1 sm:p-2">
+            <LivingBookStudio
+              academyPages={academyPages}
+              userProfile={userProfile}
+              isTeacher={isTeacher}
+              teacherData={currentTeacherData || teacherData}
+              assignedSections={teacherAssignedSections}
+              selectedClass={selectedTeacherClass}
+              schoolId={resolvedSchoolId}
+            />
+          </div>
+        );
       
 
       case "schedule":

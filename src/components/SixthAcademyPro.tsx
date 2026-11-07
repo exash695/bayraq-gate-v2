@@ -28,7 +28,7 @@ import { VoiceIndexModal } from './sixth-academy/VoiceIndexModal';
 import { MockExamModal } from './sixth-academy/MockExamModal';
 import { MistakesLogModal } from './sixth-academy/MistakesLogModal';
 import { ExportSummaryModal } from './sixth-academy/ExportSummaryModal';
-
+import { LivingBook3D } from './LivingBook3D/LivingBook3D';
 
 // Floating Confetti celebration effect
 function ConfettiEffect() {
@@ -79,7 +79,7 @@ interface SixthAcademyProProps {
 
 export const SixthAcademyPro: React.FC<SixthAcademyProProps> = ({ onBack, pageData, isTeacherEditMode = true }) => {
   // Main view tab
-  const [activeTab, setActiveTab] = useState<'station1' | 'station2' | 'radar' | 'fame' | 'ideas' | 'control'>('station1');
+  const [activeTab, setActiveTab] = useState<'station1' | 'station2' | 'living_book' | 'radar' | 'fame' | 'ideas' | 'control'>('station1');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   // Available booklets in safeStorage
@@ -1077,6 +1077,44 @@ export const SixthAcademyPro: React.FC<SixthAcademyProProps> = ({ onBack, pageDa
             {activeTab === 'station1' && <div className="absolute left-0 top-0 bottom-0 w-1.5 bg-indigo-400 shadow-[0_0_10px_rgba(129,140,248,0.8)]" />}
           </button>
 
+          {/* 📖 الكتاب الحي 3D (The Living Book) */}
+          <button 
+            onClick={() => {
+              setActiveTab('living_book');
+              setMobileSidebarOpen(false);
+              playSfx('click');
+            }}
+            className={`w-full text-right p-3.5 rounded-2xl transition-all duration-300 relative overflow-hidden group cursor-pointer ${
+              activeTab === 'living_book' 
+                ? 'bg-gradient-to-r from-amber-500/25 to-yellow-500/20 border border-amber-400/50 shadow-[0_0_25px_rgba(245,158,11,0.25)]' 
+                : 'bg-white/[0.02] border border-white/5 hover:bg-white/5'
+            }`}
+          >
+            <div className="flex items-center gap-3 relative z-10">
+              <div className={`w-10 h-10 rounded-xl flex items-center justify-center shadow-lg shrink-0 ${
+                activeTab === 'living_book' 
+                  ? 'bg-gradient-to-br from-amber-400 to-yellow-600 text-slate-950 font-black shadow-amber-500/40' 
+                  : 'bg-[#1a1710] text-amber-400 border border-amber-500/20'
+              }`}>
+                <span className="text-lg">📖</span>
+              </div>
+              <div className="flex-1 overflow-hidden">
+                <div className="flex items-center justify-between">
+                  <h3 className={`font-black text-xs ${activeTab === 'living_book' ? 'text-amber-200' : 'text-white/80'}`}>
+                    الكتاب الحي 3D
+                  </h3>
+                  <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-300 font-bold border border-amber-500/30">
+                    جديد ✨
+                  </span>
+                </div>
+                <p className="text-[9px] text-amber-300/80 font-bold truncate mt-0.5">
+                  مجسمات تفاعلية، ألسنة ورقية، ومختبر حي
+                </p>
+              </div>
+            </div>
+            {activeTab === 'living_book' && <div className="absolute left-0 top-0 bottom-0 w-1.5 bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.8)]" />}
+          </button>
+
           {/* 📡 المحطة الثانية: بطاقات العبور للموضوعات */}
           <button 
             onClick={() => {
@@ -1999,6 +2037,23 @@ export const SixthAcademyPro: React.FC<SixthAcademyProProps> = ({ onBack, pageDa
                   </button>
                 </div>
 
+              </motion.div>
+            )}
+
+            {/* 📖 TAB: الكتاب الحي ثلاثي الأبعاد (The Living Book) */}
+            {activeTab === 'living_book' && (
+              <motion.div 
+                key="living_book"
+                initial={{ opacity: 0, y: 15 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -15 }}
+                className="w-full space-y-4"
+              >
+                <LivingBook3D
+                  pages={effectivePageData?.pages && effectivePageData.pages.length > 0 ? effectivePageData.pages : normalizedPages}
+                  activePageIndex={currentPageIndex}
+                  initialTeacherMode={isTeacherEditMode}
+                />
               </motion.div>
             )}
 

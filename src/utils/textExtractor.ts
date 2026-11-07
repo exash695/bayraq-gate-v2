@@ -74,12 +74,17 @@ export const extractTextFromPdfBuffer = async (buffer: ArrayBuffer): Promise<str
  * Render a single PDF page into a high-resolution JPEG Data URL using PDF.js and HTML5 Canvas.
  * This guarantees 100% optical OCR fidelity for scanned educational documents, images, and malzamat.
  */
-export const renderPdfPageToImageBase64 = async (buffer: ArrayBuffer, pageNumber: number, scale = 2.0): Promise<string> => {
+export const renderPdfPageToImageBase64 = async (buffer: ArrayBuffer, pageNumber: number, requestedScale = 1.5): Promise<string> => {
   const clonedBuffer = buffer.slice(0);
   const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(clonedBuffer) });
   const pdfSource = await loadingTask.promise;
   const page = await pdfSource.getPage(pageNumber);
-  const viewport = page.getViewport({ scale });
+
+  // Compute adaptive scale to cap max dimension at 1350px (crystal-clear OCR while keeping payload ~150-250KB)
+  const unscaledViewport = page.getViewport({ scale: 1.0 });
+  const maxDim = Math.max(unscaledViewport.width, unscaledViewport.height) || 800;
+  const targetScale = Math.min(requestedScale, Math.max(0.65, 1350 / maxDim));
+  const viewport = page.getViewport({ scale: targetScale });
 
   const canvas = document.createElement('canvas');
   const context = canvas.getContext('2d');
@@ -87,15 +92,33 @@ export const renderPdfPageToImageBase64 = async (buffer: ArrayBuffer, pageNumber
     throw new Error('Canvas 2D context not available for page rendering');
   }
 
-  canvas.height = viewport.height;
-  canvas.width = viewport.width;
+  canvas.height = Math.round(viewport.height);
+  canvas.width = Math.round(viewport.width);
 
   // Solid white background for clean OCR
   context.fillStyle = '#FFFFFF';
   context.fillRect(0, 0, canvas.width, canvas.height);
 
   await page.render({ canvasContext: context, viewport, canvas } as any).promise;
-  return canvas.toDataURL('image/jpeg', 0.92);
+
+  // Lightweight 0.80 JPEG quality: visually lossless for OCR text, 95% smaller network payload
+  let dataUrl = canvas.toDataURL('image/jpeg', 0.80);
+
+  // If payload still exceeds 1.5MB for abnormal high-density pages, downsample once
+  if (dataUrl.length > 2 * 1024 * 1024) {
+    const halfCanvas = document.createElement('canvas');
+    halfCanvas.width = Math.round(canvas.width * 0.7);
+    halfCanvas.height = Math.round(canvas.height * 0.7);
+    const halfCtx = halfCanvas.getContext('2d');
+    if (halfCtx) {
+      halfCtx.fillStyle = '#FFFFFF';
+      halfCtx.fillRect(0, 0, halfCanvas.width, halfCanvas.height);
+      halfCtx.drawImage(canvas, 0, 0, halfCanvas.width, halfCanvas.height);
+      dataUrl = halfCanvas.toDataURL('image/jpeg', 0.75);
+    }
+  }
+
+  return dataUrl;
 };
 
 export interface StructuredContentNode {

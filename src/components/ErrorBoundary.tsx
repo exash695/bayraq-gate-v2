@@ -22,7 +22,7 @@ export default class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error("Internal recovery initiated:", error, errorInfo);
+    console.warn("Internal recovery initiated:", error, errorInfo);
     
     // Log to server
     try {

@@ -27,7 +27,7 @@ export const extractTextFromFile = async (
   extractedText?: string,
   onRetry?: (msg: string) => void
 ) => {
-  let retries = 4; // Total 5 attempts
+  let retries = 2; // Total 3 attempts max
 
   while (retries >= 0) {
     if (signal?.aborted) throw new DOMException("The user aborted a request.", "AbortError");
@@ -65,8 +65,8 @@ export const extractTextFromFile = async (
         errMsg.includes("unavailable");
 
       if (isRetryable && retries > 0) {
-        const waitSecs = 3; // Reduced retry wait from 10s to 3s for faster recovery
-        const msg = `بوابة بيرق الذكية تجري محاولة جديدة... (${5 - retries + 1}/5)`;
+        const waitSecs = 1.2;
+        const msg = `بوابة بيرق الذكية تجري محاولة جديدة... (${3 - retries + 1}/3)`;
         console.warn(msg, e);
         if (onRetry) onRetry(msg);
 

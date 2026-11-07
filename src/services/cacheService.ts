@@ -78,10 +78,20 @@ class CacheService {
   public get<T>(key: string): T | null {
     const now = Date.now();
 
+    const isDummyData = (val: any) => {
+      if (!val) return true;
+      const str = typeof val === 'string' ? val : JSON.stringify(val);
+      return (
+        str.includes("محتوى الصفحة رقم") ||
+        str.includes("تم استخراج محتوى الصفحة بنجاح وجاري إعداده") ||
+        str.includes("تم الاستخراج المحلي المباشر")
+      );
+    };
+
     // 1. Check memory cache first
     const memEntry = this.memoryCache.get(key);
     if (memEntry) {
-      if (now - memEntry.timestamp < memEntry.ttlMs) {
+      if (now - memEntry.timestamp < memEntry.ttlMs && !isDummyData(memEntry.data)) {
         return memEntry.data as T;
       } else {
         this.memoryCache.delete(key);
@@ -94,7 +104,7 @@ class CacheService {
         const raw = localStorage.getItem(this.STORAGE_PREFIX + key);
         if (raw) {
           const entry: CacheEntry<T> = JSON.parse(raw);
-          if (now - entry.timestamp < entry.ttlMs) {
+          if (now - entry.timestamp < entry.ttlMs && !isDummyData(entry.data)) {
             // Re-populate memory cache
             this.setInMemory(key, entry.data, entry.ttlMs - (now - entry.timestamp));
             return entry.data;
@@ -114,6 +124,17 @@ class CacheService {
    * Store data in cache
    */
   public set<T>(key: string, data: T, ttlMs: number = this.DEFAULT_TTL, persist: boolean = true): void {
+    if (!data) return;
+    const str = typeof data === 'string' ? data : JSON.stringify(data);
+    if (
+      str.includes("محتوى الصفحة رقم") ||
+      str.includes("تم استخراج محتوى الصفحة بنجاح وجاري إعداده") ||
+      str.includes("تم الاستخراج المحلي المباشر")
+    ) {
+      console.log("[CacheService] Refusing to cache dummy/fallback data.");
+      return;
+    }
+
     const entry: CacheEntry<T> = {
       data,
       timestamp: Date.now(),

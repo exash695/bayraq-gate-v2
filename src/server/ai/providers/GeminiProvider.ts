@@ -2,12 +2,12 @@ import { GoogleGenAI } from '@google/genai';
 import { IAIProvider, AIRequest } from './IAIProvider';
 
 export class GeminiProvider implements IAIProvider {
-  name = 'gemini-3.1-flash-lite';
+  name = 'gemini-2.5-flash';
   private fallbackModels = [
-    'gemini-3.1-flash-lite',
-    'gemini-3.7-flash',
-    'gemini-flash-latest',
-    'gemini-3.1-pro-preview'
+    'gemini-2.5-flash',
+    'gemini-2.5-pro',
+    'gemini-2.0-flash',
+    'gemini-1.5-flash'
   ];
   private client: GoogleGenAI | null = null;
 
@@ -34,26 +34,18 @@ export class GeminiProvider implements IAIProvider {
   async generate(request: AIRequest): Promise<string> {
     const client = this.getClient();
     const contents: any[] = [];
-    
     if (request.base64Data && request.mimeType) {
-       contents.push({
-         role: 'user',
-         parts: [
-           { text: request.prompt },
-           {
-             inlineData: {
-               data: request.base64Data,
-               mimeType: request.mimeType
-             }
-           }
-         ]
-       });
-    } else {
-       contents.push({
-         role: 'user',
-         parts: [{ text: request.prompt }]
-       });
+      const cleanB64 = request.base64Data.includes(',')
+        ? request.base64Data.split(',')[1]
+        : request.base64Data;
+      contents.push({
+        inlineData: {
+          data: cleanB64,
+          mimeType: request.mimeType
+        }
+      });
     }
+    contents.push(request.prompt);
 
     const config: any = {};
     if (request.responseFormat === 'json') {
@@ -69,63 +61,36 @@ export class GeminiProvider implements IAIProvider {
         const model = modelsToTry[i];
         try {
           if (cycle > 0 || i > 0) {
-              console.log(`[GeminiProvider] Attempting model: ${model} (Pass ${cycle + 1}/${MAX_CYCLES}, Model ${i + 1}/${modelsToTry.length})`);
+            console.log(`[GeminiProvider] Attempting model: ${model} (Pass ${cycle + 1}/${MAX_CYCLES}, Model ${i + 1}/${modelsToTry.length})`);
           }
+
           const result = await client.models.generateContent({
             model: model,
             contents,
             config
           });
           
-          this.name = model; // Update for Analytics
-          return result?.text || "";
+          this.name = model;
+          if (result?.text && result.text.trim().length > 0) {
+            return result.text;
+          }
+
+          // Fallback call without JSON responseMimeType config if output was empty
+          const rawResult = await client.models.generateContent({
+            model: model,
+            contents
+          });
+          if (rawResult?.text && rawResult.text.trim().length > 0) {
+            return rawResult.text;
+          }
         } catch(err: any) {
           lastError = err;
-          const msg = (err.message || String(err)).toLowerCase();
-          console.warn(`[GeminiProvider] Error with model ${model}:`, msg);
-          
-          const isRecoverable = 
-              err?.status === 503 ||
-              err?.code === 503 ||
-              err?.status === 429 ||
-              err?.code === 429 ||
-              err?.status === 500 ||
-              err?.code === 500 ||
-              msg.includes('429') || 
-              msg.includes('quota') || 
-              msg.includes('exhausted') || 
-              msg.includes('503') || 
-              msg.includes('500') || 
-              msg.includes('504') || 
-              msg.includes('404') || 
-              msg.includes('not found') || 
-              msg.includes('unavailable') ||
-              msg.includes('high demand') ||
-              msg.includes('overloaded') ||
-              msg.includes('resource_exhausted') ||
-              msg.includes('fetch failed');
-              
-          if (isRecoverable) {
-              const isLastModel = i === modelsToTry.length - 1;
-              const isLastCycle = cycle === MAX_CYCLES - 1;
-              if (!isLastModel) {
-                console.log(`[GeminiProvider] Recoverable high-demand/availability error on ${model}. Switching immediately to next fallback model (${modelsToTry[i + 1]})...`);
-                await new Promise(res => setTimeout(res, 400));
-                continue;
-              } else if (!isLastCycle) {
-                console.warn(`[GeminiProvider] All models experienced high demand in pass ${cycle + 1}. Backing off for 2.5s before retry pass...`);
-                await new Promise(res => setTimeout(res, 2500));
-                break; // proceed to next cycle
-              }
-          }
-          
-          if (!isRecoverable) {
-            throw err;
-          }
+          console.warn(`[GeminiProvider] Model ${model} failed, switching to next fallback model:`, err.message || err);
+          continue;
         }
       }
     }
     
-    throw lastError;
+    throw lastError || new Error("فشلت كافة نماذج Gemini في إرجاع استجابة صالحة.");
   }
 }

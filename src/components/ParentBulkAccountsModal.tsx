@@ -64,82 +64,144 @@ export const sanitizeIraqiPhoneNumber = (input: string): string => {
 };
 
 
-export const normalizeSchoolGrade = (rawText: any): { gradeName: string; gradeOrder: number } | null => {
+export const getSchoolGradeOrder = (g?: string): number => {
+  if (!g) return 99;
+  const norm = normalizeSchoolGrade(g);
+  if (norm) return norm.gradeOrder;
+  return 99;
+};
+
+export const normalizeSchoolGrade = (rawText: any, schoolContextName?: string): { gradeName: string; gradeOrder: number } | null => {
   if (!rawText) return null;
   const str = String(rawText).trim();
   if (!str) return null;
 
   const clean = str
+    .replace(/[\u064B-\u065F\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/[ة]/g, 'ه')
+    .replace(/[ى]/g, 'ي')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+  // Detect explicit stage in cell text
+  const isIntermediate = clean.includes('متوسط') || /^m[1-3]$/i.test(clean) || /^[1-3]m$/i.test(clean);
+  const isBiology = clean.includes('احيائي');
+  const isApplied = clean.includes('تطبيقي');
+  const isScientific = clean.includes('علمي');
+  const isLiterary = clean.includes('ادبي');
+  const isPreparatory = clean.includes('اعدادي') || clean.includes('ثانوي') || isBiology || isApplied || isScientific || isLiterary || /^s[4-6]/i.test(clean);
+  const isPrimary = clean.includes('ابتدائ') || /^p[1-6]$/i.test(clean) || /^[1-6]p$/i.test(clean);
+
+  // Fallback stage from school name if cell only specifies grade number (e.g. "الثالث")
+  const schoolClean = (schoolContextName || '')
     .replace(/[أإآ]/g, 'ا')
     .replace(/[ة]/g, 'ه')
     .replace(/[ى]/g, 'ي')
     .toLowerCase();
+  const schoolIsIntermediate = !isPrimary && !isIntermediate && !isPreparatory && (schoolClean.includes('متوسط') || schoolClean.includes('ثانوي'));
+  const schoolIsPreparatory = !isPrimary && !isIntermediate && !isPreparatory && (schoolClean.includes('اعداد') || schoolClean.includes('ثانوي'));
 
-  // 1st Grade
+  // Detect grade number (1 to 6)
+  let gradeNum = 0;
   if (
-    clean.includes('اول') || 
-    clean.includes('اولي') || 
-    clean === '1' || 
-    clean === '١' || 
-    clean.includes('الاول')
+    clean.includes('اول') ||
+    clean === '1' ||
+    clean === '١' ||
+    /\b(1|١)\b/.test(clean) ||
+    /^[pm]1$/i.test(clean) ||
+    /^1[pm]$/i.test(clean)
   ) {
-    return { gradeName: 'الأول الابتدائي', gradeOrder: 1 };
+    gradeNum = 1;
+  } else if (
+    clean.includes('ثاني') ||
+    clean === '2' ||
+    clean === '٢' ||
+    /\b(2|٢)\b/.test(clean) ||
+    /^[pm]2$/i.test(clean) ||
+    /^2[pm]$/i.test(clean)
+  ) {
+    gradeNum = 2;
+  } else if (
+    clean.includes('ثالث') ||
+    clean === '3' ||
+    clean === '٣' ||
+    /\b(3|٣)\b/.test(clean) ||
+    /^[pm]3$/i.test(clean) ||
+    /^3[pm]$/i.test(clean)
+  ) {
+    gradeNum = 3;
+  } else if (
+    clean.includes('رابع') ||
+    clean === '4' ||
+    clean === '٤' ||
+    /\b(4|٤)\b/.test(clean) ||
+    /^[ps]4/i.test(clean) ||
+    /^4[ps]/i.test(clean)
+  ) {
+    gradeNum = 4;
+  } else if (
+    clean.includes('خامس') ||
+    clean === '5' ||
+    clean === '٥' ||
+    /\b(5|٥)\b/.test(clean) ||
+    /^[ps]5/i.test(clean) ||
+    /^5[ps]/i.test(clean)
+  ) {
+    gradeNum = 5;
+  } else if (
+    clean.includes('سادس') ||
+    clean === '6' ||
+    clean === '٦' ||
+    /\b(6|٦)\b/.test(clean) ||
+    /^[ps]6/i.test(clean) ||
+    /^6[ps]/i.test(clean)
+  ) {
+    gradeNum = 6;
   }
 
-  // 2nd Grade
-  if (
-    clean.includes('ثاني') || 
-    clean.includes('ثانيه') || 
-    clean === '2' || 
-    clean === '٢' || 
-    clean.includes('الثاني')
-  ) {
-    return { gradeName: 'الثاني الابتدائي', gradeOrder: 2 };
+  if (gradeNum === 0) {
+    if (isIntermediate) return { gradeName: str.replace(/^(الصف|صف)\s+/i, '').trim(), gradeOrder: 9 };
+    if (isPreparatory) return { gradeName: str.replace(/^(الصف|صف)\s+/i, '').trim(), gradeOrder: 18 };
+    if (isPrimary) return { gradeName: str.replace(/^(الصف|صف)\s+/i, '').trim(), gradeOrder: 6 };
+    return null;
   }
 
-  // 3rd Grade
-  if (
-    clean.includes('ثالث') || 
-    clean.includes('ثالثه') || 
-    clean === '3' || 
-    clean === '٣' || 
-    clean.includes('الثالث')
-  ) {
-    return { gradeName: 'الثالث الابتدائي', gradeOrder: 3 };
+  // 1. Intermediate Stage (الأول المتوسط - الثالث المتوسط)
+  if (isIntermediate || (schoolIsIntermediate && gradeNum >= 1 && gradeNum <= 3)) {
+    if (gradeNum === 1) return { gradeName: 'الأول المتوسط', gradeOrder: 7 };
+    if (gradeNum === 2) return { gradeName: 'الثاني المتوسط', gradeOrder: 8 };
+    if (gradeNum === 3) return { gradeName: 'الثالث المتوسط', gradeOrder: 9 };
   }
 
-  // 4th Grade
-  if (
-    clean.includes('رابع') || 
-    clean.includes('رابعه') || 
-    clean === '4' || 
-    clean === '٤' || 
-    clean.includes('الرابع')
-  ) {
-    return { gradeName: 'الرابع الابتدائي', gradeOrder: 4 };
+  // 2. Preparatory / Secondary Stage (الرابع - السادس العلمي/الأدبي/الإعدادي)
+  if (isPreparatory || (schoolIsPreparatory && gradeNum >= 4 && gradeNum <= 6)) {
+    const ordinal =
+      gradeNum === 4 ? 'الرابع' :
+      gradeNum === 5 ? 'الخامس' :
+      gradeNum === 6 ? 'السادس' :
+      gradeNum === 1 ? 'الأول' :
+      gradeNum === 2 ? 'الثاني' : 'الثالث';
+    const baseOrder = gradeNum === 4 ? 10 : gradeNum === 5 ? 13 : gradeNum === 6 ? 16 : 7;
+
+    if (isBiology) return { gradeName: `${ordinal} الأحيائي`, gradeOrder: baseOrder };
+    if (isApplied) return { gradeName: `${ordinal} التطبيقي`, gradeOrder: baseOrder };
+    if (isScientific) return { gradeName: `${ordinal} العلمي`, gradeOrder: baseOrder };
+    if (isLiterary) return { gradeName: `${ordinal} الأدبي`, gradeOrder: baseOrder + 1 };
+    if (clean.includes('ثانوي') && gradeNum <= 3) {
+      return { gradeName: `${ordinal} المتوسط`, gradeOrder: 6 + gradeNum };
+    }
+    return { gradeName: `${ordinal} الإعدادي`, gradeOrder: baseOrder + 2 };
   }
 
-  // 5th Grade
-  if (
-    clean.includes('خامس') || 
-    clean.includes('خامسه') || 
-    clean === '5' || 
-    clean === '٥' || 
-    clean.includes('الخامس')
-  ) {
-    return { gradeName: 'الخامس الابتدائي', gradeOrder: 5 };
-  }
-
-  // 6th Grade
-  if (
-    clean.includes('سادس') || 
-    clean.includes('سادسه') || 
-    clean === '6' || 
-    clean === '٦' || 
-    clean.includes('السادس')
-  ) {
-    return { gradeName: 'السادس الابتدائي', gradeOrder: 6 };
-  }
+  // 3. Primary Stage (الأول الابتدائي - السادس الابتدائي)
+  if (gradeNum === 1) return { gradeName: 'الأول الابتدائي', gradeOrder: 1 };
+  if (gradeNum === 2) return { gradeName: 'الثاني الابتدائي', gradeOrder: 2 };
+  if (gradeNum === 3) return { gradeName: 'الثالث الابتدائي', gradeOrder: 3 };
+  if (gradeNum === 4) return { gradeName: 'الرابع الابتدائي', gradeOrder: 4 };
+  if (gradeNum === 5) return { gradeName: 'الخامس الابتدائي', gradeOrder: 5 };
+  if (gradeNum === 6) return { gradeName: 'السادس الابتدائي', gradeOrder: 6 };
 
   return null;
 };
@@ -272,12 +334,16 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
     }
   }, [isOpen, schoolName, schoolId, adminBranch]);
 
-  // Handle editing student name inside an expanded history entry
-  const handleHistoryNameEdit = (entryId: string, accId: string, newName: string) => {
+  // Handle editing student name or grade inside an expanded history entry
+  const handleHistoryNameEdit = (entryId: string, accId: string, newName: string, field: 'studentName' | 'grade' = 'studentName') => {
     setHistoryLogs(prev => prev.map(entry => {
       if (entry.id !== entryId) return entry;
       const updatedAccounts = entry.accounts.map(acc => {
         if (acc.id === accId) {
+          if (field === 'grade') {
+            const norm = normalizeSchoolGrade(newName, schoolName);
+            return { ...acc, grade: norm ? norm.gradeName : newName, gradeOrder: norm ? norm.gradeOrder : 99 };
+          }
           return { ...acc, studentName: newName };
         }
         return acc;
@@ -287,18 +353,28 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
     }));
 
     if (selectedHistoryItem && selectedHistoryItem.id === entryId) {
-      const updatedAccs = selectedHistoryItem.accounts.map(acc => acc.id === accId ? { ...acc, studentName: newName } : acc);
+      const updatedAccs = selectedHistoryItem.accounts.map(acc => {
+        if (acc.id !== accId) return acc;
+        if (field === 'grade') {
+          const norm = normalizeSchoolGrade(newName, schoolName);
+          return { ...acc, grade: norm ? norm.gradeName : newName, gradeOrder: norm ? norm.gradeOrder : 99 };
+        }
+        return { ...acc, studentName: newName };
+      });
       setSelectedHistoryItem({ ...selectedHistoryItem, accounts: updatedAccs, sampleStudentNames: updatedAccs.slice(0, 4).map(a => a.studentName) });
     }
   };
 
-  // Save updated history student names to server
+  // Save updated history student names and grades to server
   const handleSaveHistoryEntryNames = async (entry: ExcelUploadHistoryEntry) => {
     setIsSavingHistory(true);
     try {
       const updates = entry.accounts.map(acc => ({
         phone: acc.formattedPhone || acc.rawPhone,
-        studentName: acc.studentName
+        studentName: acc.studentName,
+        grade: acc.grade,
+        gradeOrder: acc.gradeOrder,
+        section: acc.section
       }));
 
       // 1. Update accounts in backend DB
@@ -319,7 +395,7 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
       const cacheKey = getSchoolScopedCacheKey();
       localStorage.setItem(cacheKey, JSON.stringify(historyLogs));
 
-      showToast('تم حفظ وتحديث أسماء الطلاب في السجل وجميع الحسابات بنجاح ⚡', 'success');
+      showToast('تم حفظ وتحديث أسماء وصفوف الطلاب في السجل وجميع الحسابات بنجاح ⚡', 'success');
     } catch (err: any) {
       console.error(err);
       showToast('خطأ أثناء حفظ التحديثات: ' + (err?.message || ''), 'error');
@@ -369,16 +445,16 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
         let headerRowIdx = -1;
         let nameColIdx = -1;
         let gradeColIdx = -1;
+        let sectionColIdx = -1;
         let phoneColIdx = -1;
 
         for (let r = 0; r < Math.min(3, data.length); r++) {
           const row = data[r];
           if (!Array.isArray(row)) continue;
           let hasHeaderKeyword = false;
-          let sectionColIdx = -1;
           row.forEach((cellVal: any, cIdx: number) => {
             const str = String(cellVal || '').toLowerCase().trim();
-            if (str.includes('هاتف') || str.includes('موبايل') || str.includes('جوال') || str.includes('phone') || str.includes('رقم')) {
+            if (str.includes('هاتف') || str.includes('موبايل') || str.includes('جوال') || str.includes('phone') || str.includes('رقم') || str.includes('تلفون')) {
               phoneColIdx = cIdx;
               hasHeaderKeyword = true;
             } else if (str.includes('شعب') || str.includes('section') || str.includes('قاعة')) {
@@ -420,7 +496,7 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
           }
           if (gradeColIdx !== -1 && rowData[gradeColIdx] !== undefined) {
             const gStr = String(rowData[gradeColIdx] || '').trim();
-            const detected = normalizeSchoolGrade(gStr);
+            const detected = normalizeSchoolGrade(gStr, schoolName);
             if (detected) {
               foundGrade = detected.gradeName;
               foundGradeOrder = detected.gradeOrder;
@@ -430,13 +506,13 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
           }
           if (sectionColIdx !== -1 && rowData[sectionColIdx] !== undefined) {
             const sStr = String(rowData[sectionColIdx] || '').trim();
-            if (sStr && !isPhonePattern(sStr) && !normalizeSchoolGrade(sStr)) {
+            if (sStr && !isPhonePattern(sStr) && !normalizeSchoolGrade(sStr, schoolName)) {
               foundSection = sStr.replace(/^شعبة\s*/, '');
             }
           }
           if (nameColIdx !== -1 && rowData[nameColIdx] !== undefined) {
             const nStr = String(rowData[nameColIdx] || '').trim();
-            if (nStr && !isPhonePattern(nStr) && !normalizeSchoolGrade(nStr)) {
+            if (nStr && !isPhonePattern(nStr) && !normalizeSchoolGrade(nStr, schoolName)) {
               foundName = nStr;
             }
           }
@@ -458,7 +534,7 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
             for (const cell of rowData) {
               const cellStr = String(cell || '').trim();
               if (!cellStr || isPhonePattern(cellStr)) continue;
-              const detected = normalizeSchoolGrade(cellStr);
+              const detected = normalizeSchoolGrade(cellStr, schoolName);
               if (detected) {
                 foundGrade = detected.gradeName;
                 foundGradeOrder = detected.gradeOrder;
@@ -477,7 +553,7 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
               if (isPhonePattern(cellStr) || cellStr.replace(/\D/g, '') === foundPhone) continue;
 
               // Skip grade cell
-              const detectedGrade = normalizeSchoolGrade(cellStr);
+              const detectedGrade = normalizeSchoolGrade(cellStr, schoolName);
               if (detectedGrade || (foundGrade && cellStr.includes(foundGrade))) continue;
 
               // Skip numbers or index cells or header labels
@@ -628,7 +704,7 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
       errorMessage = 'الرقم يجب أن يبدأ بـ 7 ويتكون من 10 أرقام';
     }
 
-    const normGrade = normalizeSchoolGrade(gradeRaw);
+    const normGrade = normalizeSchoolGrade(gradeRaw, schoolName);
     const cleanGrade = normGrade ? normGrade.gradeName : (gradeRaw ? String(gradeRaw).trim() : undefined);
     const gradeOrder = normGrade ? normGrade.gradeOrder : 99;
     const cleanSection = sectionRaw ? String(sectionRaw).trim().replace(/^شعبة\s*/, '') : undefined;
@@ -689,51 +765,54 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
         const newRows: ParentAccountRow[] = [];
         const phoneSet = new Set<string>();
 
-        let nameColIdx = 0;
-        let phoneColIdx = 1;
+        let headerRowIdx = -1;
+        let nameColIdx = -1;
+        let phoneColIdx = -1;
         let gradeColIdx = -1;
         let sectionColIdx = -1;
 
-        if (data.length > 0) {
-          const headerRow = data[0] || [];
+        for (let r = 0; r < Math.min(3, data.length); r++) {
+          const headerRow = data[r];
+          if (!Array.isArray(headerRow)) continue;
+          let hasHeaderKeyword = false;
           headerRow.forEach((cellVal: any, idx: number) => {
             const str = String(cellVal || '').toLowerCase().trim();
-            if (str.includes('هاتف') || str.includes('رقم') || str.includes('phone') || str.includes('موبايل') || str.includes('جوال')) {
+            if (str.includes('هاتف') || str.includes('رقم') || str.includes('phone') || str.includes('موبايل') || str.includes('جوال') || str.includes('تلفون')) {
               phoneColIdx = idx;
+              hasHeaderKeyword = true;
             } else if (str.includes('شعب') || str.includes('section') || str.includes('قاعة')) {
               sectionColIdx = idx;
+              hasHeaderKeyword = true;
             } else if (str.includes('صف') || str.includes('مرحل') || str.includes('grade') || str.includes('class')) {
               gradeColIdx = idx;
+              hasHeaderKeyword = true;
             } else if (str.includes('اسم') || str.includes('طالب') || str.includes('name') || str.includes('تلميذ')) {
               nameColIdx = idx;
+              hasHeaderKeyword = true;
             }
           });
+          if (hasHeaderKeyword) {
+            headerRowIdx = r;
+            break;
+          }
         }
 
-        let startRowIdx = 0;
-        const firstRowStr = JSON.stringify(data[0] || []).toLowerCase();
-        if (
-          firstRowStr.includes('اسم') ||
-          firstRowStr.includes('طالب') ||
-          firstRowStr.includes('هاتف') ||
-          firstRowStr.includes('رقم') ||
-          firstRowStr.includes('phone') ||
-          firstRowStr.includes('name') ||
-          firstRowStr.includes('صف') ||
-          firstRowStr.includes('شعب')
-        ) {
-          startRowIdx = 1;
-        }
+        const startRowIdx = headerRowIdx !== -1 ? headerRowIdx + 1 : 0;
 
-        // If no explicit headers were detected, but file matches standard 4-column template (Name, Grade, Section, Phone)
-        if (gradeColIdx === -1 && sectionColIdx === -1 && data.length > 1) {
+        // If no explicit headers were detected, check standard column layouts
+        if (headerRowIdx === -1 && data.length > 0) {
           const sampleRow = data[startRowIdx] || [];
           if (sampleRow.length >= 4) {
             nameColIdx = 0;
             gradeColIdx = 1;
             sectionColIdx = 2;
             phoneColIdx = 3;
+          } else {
+            nameColIdx = 0;
+            phoneColIdx = 1;
           }
+        } else {
+          if (nameColIdx === -1) nameColIdx = 0;
         }
 
         const isPhonePattern = (str: string) => {
@@ -746,13 +825,18 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
           const rowData = data[i];
           if (!rowData || rowData.length === 0) continue;
 
-          let valA = rowData[nameColIdx] !== undefined ? String(rowData[nameColIdx]).trim() : '';
-          let valB = rowData[phoneColIdx] !== undefined ? String(rowData[phoneColIdx]).trim() : '';
+          let valA = nameColIdx >= 0 && rowData[nameColIdx] !== undefined ? String(rowData[nameColIdx]).trim() : '';
+          let valB = phoneColIdx >= 0 && rowData[phoneColIdx] !== undefined ? String(rowData[phoneColIdx]).trim() : '';
           let valGrade = gradeColIdx >= 0 && rowData[gradeColIdx] !== undefined ? String(rowData[gradeColIdx]).trim() : '';
           let valSection = sectionColIdx >= 0 && rowData[sectionColIdx] !== undefined ? String(rowData[sectionColIdx]).trim() : '';
 
-          if (!valB && rowData.length > 1) {
-            valB = String(rowData.find((v: any, idx: number) => idx !== nameColIdx && idx !== gradeColIdx && idx !== sectionColIdx && isPhonePattern(String(v || ''))) || '').trim();
+          if ((!valB || !isPhonePattern(valB)) && rowData.length > 1) {
+            const detectedPhoneCell = rowData.find(
+              (v: any, idx: number) => idx !== nameColIdx && idx !== gradeColIdx && idx !== sectionColIdx && isPhonePattern(String(v || ''))
+            );
+            if (detectedPhoneCell !== undefined) {
+              valB = String(detectedPhoneCell).trim();
+            }
           }
 
           let finalStudentName = '';
@@ -775,7 +859,7 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
             for (let c = 0; c < rowData.length; c++) {
               if (c === nameColIdx || c === phoneColIdx) continue;
               const cellStr = String(rowData[c] || '').trim();
-              if (normalizeSchoolGrade(cellStr)) {
+              if (normalizeSchoolGrade(cellStr, schoolName)) {
                 valGrade = cellStr;
                 break;
               }
@@ -783,9 +867,9 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
           }
           if (!valSection) {
             for (let c = 0; c < rowData.length; c++) {
-              if (c === nameColIdx || c === phoneColIdx) continue;
+              if (c === nameColIdx || c === phoneColIdx || c === gradeColIdx) continue;
               const cellStr = String(rowData[c] || '').trim();
-              if (cellStr === valGrade) continue;
+              if (cellStr === valGrade || isPhonePattern(cellStr)) continue;
               const cleanSec = cellStr.replace(/^شعبة\s*/, '').trim();
               if (['أ', 'ب', 'ج', 'د', 'هـ', 'و', 'ز', 'A', 'B', 'C', 'D', 'E', '1', '2', '3', '4'].includes(cleanSec)) {
                 valSection = cleanSec;
@@ -848,7 +932,7 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
           return { ...updated, formattedPhone: reprocessed.formattedPhone, status: reprocessed.status, errorMessage: reprocessed.errorMessage };
         }
         if (field === 'grade') {
-          const norm = normalizeSchoolGrade(val);
+          const norm = normalizeSchoolGrade(val, schoolName);
           updated.grade = norm ? norm.gradeName : val;
           updated.gradeOrder = norm ? norm.gradeOrder : 99;
         }
@@ -957,22 +1041,10 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
       return;
     }
 
-    // Sort targetRows strictly starting from 1st Grade to 6th Grade
-    const getGradeOrder = (g?: string) => {
-      if (!g) return 99;
-      const c = String(g).replace(/[أإآ]/g, 'ا').toLowerCase();
-      if (c.includes('اول') || c === '1' || c === '١') return 1;
-      if (c.includes('ثاني') || c === '2' || c === '٢') return 2;
-      if (c.includes('ثالث') || c === '3' || c === '٣') return 3;
-      if (c.includes('رابع') || c === '4' || c === '٤') return 4;
-      if (c.includes('خامس') || c === '5' || c === '٥') return 5;
-      if (c.includes('سادس') || c === '6' || c === '٦') return 6;
-      return 99;
-    };
-
+    // Sort targetRows strictly by academic stage and grade order
     targetRows.sort((a, b) => {
-      const oA = getGradeOrder(a.grade);
-      const oB = getGradeOrder(b.grade);
+      const oA = getSchoolGradeOrder(a.grade);
+      const oB = getSchoolGradeOrder(b.grade);
       if (oA !== oB) return oA - oB;
       const sA = (a.section || '').trim();
       const sB = (b.section || '').trim();
@@ -1563,9 +1635,16 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
                                 <input
                                   type="text"
                                   value={acc.studentName}
-                                  onChange={e => handleHistoryNameEdit(entry.id, acc.id, e.target.value)}
+                                  onChange={e => handleHistoryNameEdit(entry.id, acc.id, e.target.value, 'studentName')}
                                   placeholder="اسم الطالب..."
-                                  className="bg-black/40 border border-white/10 focus:border-emerald-500 text-white rounded px-2.5 py-1 text-xs font-bold flex-1 outline-none"
+                                  className="bg-black/40 border border-white/10 focus:border-emerald-500 text-white rounded px-2.5 py-1 text-xs font-bold flex-1 min-w-[120px] outline-none"
+                                />
+                                <input
+                                  type="text"
+                                  value={acc.grade || ''}
+                                  onChange={e => handleHistoryNameEdit(entry.id, acc.id, e.target.value, 'grade')}
+                                  placeholder="الصف..."
+                                  className="bg-black/40 border border-white/10 focus:border-sky-400 text-sky-300 rounded px-2 py-1 text-xs font-bold w-28 sm:w-36 text-center outline-none shrink-0"
                                 />
                                 <span className="font-mono text-emerald-400 text-[11px] font-bold shrink-0 px-2" style={{ direction: 'ltr' }}>{acc.formattedPhone}</span>
                                 <span className="font-mono text-amber-300 text-[11px] font-bold shrink-0">{acc.password}</span>

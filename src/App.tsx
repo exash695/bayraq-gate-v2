@@ -178,7 +178,7 @@ const DualArena = lazyWithRetry(() => import("./components/DualArena"), "DualAre
 const BayraqGateway = lazyWithRetry(() => import("./components/BayraqGateway"), "BayraqGateway");
 const SixthAcademyPro = lazyWithRetry(() => import("./components/SixthAcademyPro"), "SixthAcademyPro");
 import SchoolSelection from "./components/SchoolSelection";
-const SchoolPlatform = lazyWithRetry(() => import("./components/SchoolPlatform"), "SchoolPlatform");
+import SchoolPlatform from "./components/SchoolPlatform";
 const AIEnhancedRadar = lazyWithRetry(() => import("./components/AIEnhancedRadar"), "AIEnhancedRadar");
 const StudentLounge = lazyWithRetry(() => import("./components/StudentLounge"), "StudentLounge");
 const SchoolContent = lazyWithRetry(() => import("./components/SchoolContent"), "SchoolContent");
@@ -3670,6 +3670,30 @@ export default function App() {
                       </span>
                       <span className="block text-[10px] font-medium text-white/50 mt-0.5">
                         تحويل الكتب والملازم ذكياً
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* 2.5 الكتاب الحي 🌌 */}
+                  <div
+                    onClick={() => navigateToTeacherPlatform("living_book")}
+                    className="bg-[#0A0F1D] border border-cyan-500/30 hover:border-cyan-500/60 rounded-[1.5rem] p-4 flex flex-col justify-between relative overflow-hidden group transition-all cursor-pointer shadow-sm hover:shadow-[0_4px_25px_rgba(0,240,255,0.25)] active:scale-95 min-h-[110px]"
+                  >
+                    <div className="absolute left-0 top-0 w-24 h-full bg-gradient-to-r from-cyan-500/15 to-transparent pointer-events-none" />
+                    <div className="flex items-center justify-between w-full mb-2">
+                      <span className="text-[10px] font-bold text-cyan-300 bg-cyan-500/15 px-2 py-0.5 rounded-full border border-cyan-500/30">
+                        هولوجرام 3D
+                      </span>
+                      <div className="w-10 h-10 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-transform">
+                        <Sparkles size={20} className="text-cyan-400 animate-pulse" />
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <span className="block text-sm font-black text-white group-hover:text-cyan-300 transition-colors">
+                        الكتاب الحي 🌌
+                      </span>
+                      <span className="block text-[10px] font-medium text-white/50 mt-0.5">
+                        استكشاف تفاعلي ثلاثي الأبعاد لأي مادة
                       </span>
                     </div>
                   </div>

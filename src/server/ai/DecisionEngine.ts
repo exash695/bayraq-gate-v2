@@ -11,13 +11,12 @@ export class DecisionEngine {
   private secondaryProvider: IAIProvider | null = null;
 
   constructor() {
-    // If OPENROUTER_API_KEY is present, set it as primary (or secondary if AI_PROVIDER='gemini')
-    const preferGemini = process.env.AI_PROVIDER === 'gemini';
     const hasOpenRouter = !!process.env.OPENROUTER_API_KEY;
     const hasGemini = !!process.env.GEMINI_API_KEY;
 
-    if (hasOpenRouter && !preferGemini) {
-      console.log('[DecisionEngine] Setting OpenRouter as PRIMARY provider');
+    // Prioritize OpenRouter as primary provider when available
+    if (hasOpenRouter) {
+      console.log('[DecisionEngine] Setting OpenRouter as PRIMARY provider for all AI workloads (vision + text)');
       this.primaryProvider = new OpenRouterProvider();
       if (hasGemini) {
         this.secondaryProvider = new GeminiProvider();
@@ -25,9 +24,6 @@ export class DecisionEngine {
     } else {
       console.log('[DecisionEngine] Setting Gemini as PRIMARY provider');
       this.primaryProvider = new GeminiProvider();
-      if (hasOpenRouter) {
-        this.secondaryProvider = new OpenRouterProvider();
-      }
     }
   }
 
@@ -38,6 +34,7 @@ export class DecisionEngine {
     responseFormat?: 'json' | 'text';
     endpointName: string;
     extractedText?: string;
+    targetModelFamily?: 'claude' | 'standard';
   }): Promise<any> {
     const startTime = Date.now();
     
@@ -64,39 +61,17 @@ export class DecisionEngine {
       return cachedResult;
     }
 
-    // Determine the active provider.
-    // If request contains image/base64 data, GeminiProvider MUST be used because OpenRouter models may lack vision endpoint support.
-    let activeProvider: IAIProvider;
-    let fallbackProvider: IAIProvider | null = null;
-
-    const hasImageData = Boolean(request.base64Data && request.mimeType);
-    if (hasImageData) {
-      // Prioritize Gemini for multimodal vision/OCR extraction
-      if (this.primaryProvider instanceof GeminiProvider) {
-        activeProvider = this.primaryProvider;
-        fallbackProvider = (this.secondaryProvider instanceof GeminiProvider) ? this.secondaryProvider : null;
-      } else if (this.secondaryProvider instanceof GeminiProvider) {
-        activeProvider = this.secondaryProvider;
-        fallbackProvider = null;
-      } else {
-        activeProvider = new GeminiProvider();
-        fallbackProvider = null;
-      }
-      console.log(`[DecisionEngine] Vision/multimodal input detected. Routing directly to ${activeProvider.name}`);
-    } else {
-      activeProvider = this.primaryProvider;
-      fallbackProvider = this.secondaryProvider;
-      console.log(`[DecisionEngine] Cache MISS. Calling ${activeProvider.name}...`);
-    }
-
-    // 3. AI Service Call with Fallback
+    // 3. AI Service Call with Automatic Fallback
+    let activeProvider: IAIProvider = this.primaryProvider;
+    let fallbackProvider: IAIProvider | null = this.secondaryProvider;
     let resultText = "";
     
+    console.log(`[DecisionEngine] Calling primary provider: ${activeProvider.name}...`);
     try {
       resultText = await activeProvider.generate(request);
     } catch(err: any) {
       const errMsg = err.message || String(err);
-      console.warn(`[DecisionEngine] Provider (${activeProvider.name}) failed: ${errMsg}`);
+      console.warn(`[DecisionEngine] Primary provider (${activeProvider.name}) failed: ${errMsg}`);
       
       if (fallbackProvider) {
         console.log(`[DecisionEngine] Falling back to secondary provider: ${fallbackProvider.name}`);
@@ -108,9 +83,7 @@ export class DecisionEngine {
           throw secErr;
         }
       } else {
-        console.log(`[DecisionEngine] No secondary fallback provider. Retrying active provider once after delay...`);
-        await new Promise(res => setTimeout(res, 2000));
-        resultText = await activeProvider.generate(request);
+        throw err;
       }
     }
     
@@ -119,9 +92,12 @@ export class DecisionEngine {
     if (request.responseFormat === 'json') {
       try {
         finalResult = JsonParser.extractJsonFromContent(resultText);
-      } catch(e) {
-        console.warn(`[DecisionEngine] Failed to parse JSON, returning raw text.`);
-        finalResult = { text: resultText, unparsed: true };
+        if (!finalResult || (typeof finalResult === 'object' && Object.keys(finalResult).length === 0) || finalResult.unparsed) {
+          throw new Error("استجابة الذكاء الاصطناعي فارغة أو غير متوافقة مع مصفوفة JSON.");
+        }
+      } catch(e: any) {
+        console.warn(`[DecisionEngine] Failed to parse JSON: ${e.message}`);
+        throw new Error(`فشل تحليل استجابة الذكاء الاصطناعي كـ JSON صالح: ${e.message}`);
       }
     }
 

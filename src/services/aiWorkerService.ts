@@ -58,21 +58,38 @@ class AIWorkerService {
   }
 
   /**
-   * Helper to execute requests through Cloudflare Worker Gateway
+   * Helper to execute requests through AI Gateway with robust fallback
    */
   private async callWorkerGateway<T>(endpoint: string, body: any, signal?: AbortSignal): Promise<T> {
     const baseUrl = this.getWorkerBaseUrl();
-    const url = `${baseUrl}${endpoint}`;
-    
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Bairaq-Gateway': 'Cloudflare-Worker',
-      },
-      body: JSON.stringify(body),
-      signal,
-    });
+    const primaryUrl = `${baseUrl}${endpoint}`;
+    const fallbackUrl = endpoint === '/extract' ? '/api/gemini/extract' : `${baseUrl}${endpoint}`;
+
+    const executeFetch = async (targetUrl: string) => {
+      return await fetch(targetUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+        signal,
+      });
+    };
+
+    let response: Response;
+    try {
+      response = await executeFetch(primaryUrl);
+    } catch (netErr: any) {
+      if (signal?.aborted) {
+        throw new DOMException("The user aborted a request.", "AbortError");
+      }
+      console.warn(`[AIWorkerService] Primary gateway request to ${primaryUrl} failed: ${netErr.message}. Trying direct fallback: ${fallbackUrl}`);
+      try {
+        response = await executeFetch(fallbackUrl);
+      } catch (fallbackNetErr: any) {
+        throw new Error(`تعذر الاتصال بخادم المعالجة الذكي (${netErr.message || 'شبكة غير مستقرة'}). يرجى التحقق من اتصال الإنترنت أو معاودة المحاولة.`);
+      }
+    }
 
     if (!response.ok) {
       const errorText = await response.text();

@@ -40,6 +40,19 @@ export class CacheManager {
 
   static async saveToCache(hash: string, result: any, metadata: any = {}): Promise<void> {
     try {
+      if (!result) return;
+      const resString = JSON.stringify(result);
+      if (
+        resString.includes("محتوى الصفحة رقم") ||
+        resString.includes("تم استخراج محتوى الصفحة بنجاح وجاري إعداده") ||
+        resString.includes("تم الاستخراج المحلي المباشر") ||
+        resString.includes("unparsed") ||
+        (typeof result === 'object' && Object.keys(result).length === 0)
+      ) {
+        console.log("[CacheManager] Refusing to cache dummy/fallback result.");
+        return;
+      }
+
       // 1. Save to memory
       memoryCache.set(hash, result);
       if (memoryCache.size > 1000) {
