@@ -9880,8 +9880,7 @@ async function startServer() {
       await ensureSchoolExists(resolvedSchool);
 
       let createdCount = 0;
-      // Process accounts in parallel batches (chunk size 25) for ultra fast execution on large files (e.g. 650+ students)
-      const BATCH_SIZE = 25;
+      const BATCH_SIZE = 10;
       for (let i = 0; i < accounts.length; i += BATCH_SIZE) {
         const chunk = accounts.slice(i, i + BATCH_SIZE);
         await Promise.all(chunk.map(async (acc: any) => {
@@ -9891,93 +9890,103 @@ async function startServer() {
           if (!phoneRaw) return;
 
           const cleanPhone = formatPhoneForWhatsApp(phoneRaw);
-          const raw7Phone = phoneRaw.replace(/^0+/, '').replace(/^\+964/, '');
+          const raw7Phone = phoneRaw.replace(/^0+/, '').replace(/^\+964/, '').replace(/^964/, '');
           const zero7Phone = '0' + raw7Phone;
-          const passwordHash = await bcrypt.hash(password, 10);
           const userId = `usr_p_${raw7Phone}`;
-
           const parentDisplayName = studentName ? `ولي أمر ${studentName}` : 'ولي أمر الطالب';
           const userEmail = `${raw7Phone}@bairaq.iq`;
-          const existingUsers = await db.select().from(users).where(
-            or(
-              eq(users.id, userId),
-              eq(users.email, userEmail),
-              cleanPhone ? eq(users.phone, cleanPhone) : undefined
-            )
-          ).limit(1);
+          const grade = acc.grade ? String(acc.grade).trim() : '';
+          const section = acc.section ? String(acc.section).trim() : '';
 
-          if (existingUsers && existingUsers.length > 0) {
-            const targetUser = existingUsers[0];
-            // Update name and schoolId without overwriting existing password if account exists
-            await db.update(users).set({
-              name: parentDisplayName,
-              phone: cleanPhone,
-              schoolId: resolvedSchool,
-              role: 'parent'
-            }).where(eq(users.id, targetUser.id));
-          } else {
+          // 1. Mirror to firestore_docs collection parent_accounts FIRST (primary source of truth for parent slips & login fallback)
+          const accountDocData = {
+            studentName,
+            phone: cleanPhone,
+            rawPhone: raw7Phone,
+            zeroPhone: zero7Phone,
+            username: cleanPhone,
+            password,
+            grade,
+            section,
+            schoolId: resolvedSchool,
+            role: 'parent',
+            createdAt: new Date().toISOString(),
+            isActive: true
+          };
+
+          try {
+            await db.insert(firestore_docs).values({
+              path: `parent_accounts/${cleanPhone}`,
+              data: accountDocData,
+              updatedAt: new Date()
+            }).onConflictDoUpdate({
+              target: firestore_docs.path,
+              set: {
+                data: accountDocData,
+                updatedAt: new Date()
+              }
+            });
+          } catch (e) {}
+
+          if (raw7Phone && raw7Phone !== cleanPhone) {
             try {
-              await db.insert(users).values({
-                id: userId,
-                name: parentDisplayName,
-                role: 'parent',
-                email: userEmail,
-                phone: cleanPhone,
-                passwordHash: passwordHash,
-                schoolId: resolvedSchool,
-                createdAt: new Date()
-              }).onConflictDoNothing();
-            } catch (insertError) {
+              await db.insert(firestore_docs).values({
+                path: `parent_accounts/${raw7Phone}`,
+                data: accountDocData,
+                updatedAt: new Date()
+              }).onConflictDoUpdate({
+                target: firestore_docs.path,
+                set: {
+                  data: accountDocData,
+                  updatedAt: new Date()
+                }
+              });
+            } catch (e) {}
+          }
+
+          // 2. Sync to users table safely (wrapped in try/catch and selecting only id to avoid schema mismatch errors)
+          try {
+            const passwordHash = await bcrypt.hash(password, 8);
+            const existingUsers = await db.select({ id: users.id }).from(users).where(
+              or(
+                eq(users.id, userId),
+                eq(users.email, userEmail),
+                cleanPhone ? eq(users.phone, cleanPhone) : undefined
+              )
+            ).limit(1);
+
+            if (existingUsers && existingUsers.length > 0) {
+              const targetUser = existingUsers[0];
               await db.update(users).set({
                 name: parentDisplayName,
                 phone: cleanPhone,
                 schoolId: resolvedSchool,
                 role: 'parent'
-              }).where(eq(users.email, userEmail));
-            }
-          }
-
-          const grade = acc.grade ? String(acc.grade).trim() : '';
-          const section = acc.section ? String(acc.section).trim() : '';
-
-          // Mirror to firestore_docs collection parent_accounts
-          try {
-            await db.insert(firestore_docs).values({
-              path: `parent_accounts/${cleanPhone}`,
-              data: {
-                studentName,
-                phone: cleanPhone,
-                rawPhone: raw7Phone,
-                zeroPhone: zero7Phone,
-                username: cleanPhone,
-                password,
-                grade,
-                section,
-                role: 'parent',
-                createdAt: new Date().toISOString(),
-                isActive: true
-              },
-              updatedAt: new Date()
-            }).onConflictDoUpdate({
-              target: firestore_docs.path,
-              set: {
-                data: {
-                  studentName,
-                  phone: cleanPhone,
-                  rawPhone: raw7Phone,
-                  zeroPhone: zero7Phone,
-                  username: cleanPhone,
-                  password,
-                  grade,
-                  section,
+              }).where(eq(users.id, targetUser.id));
+            } else {
+              try {
+                await db.insert(users).values({
+                  id: userId,
+                  name: parentDisplayName,
                   role: 'parent',
-                  createdAt: new Date().toISOString(),
-                  isActive: true
-                },
-                updatedAt: new Date()
+                  email: userEmail,
+                  phone: cleanPhone,
+                  passwordHash: passwordHash,
+                  schoolId: resolvedSchool,
+                  createdAt: new Date()
+                }).onConflictDoNothing();
+              } catch (insertError) {
+                await db.update(users).set({
+                  name: parentDisplayName,
+                  phone: cleanPhone,
+                  schoolId: resolvedSchool,
+                  role: 'parent'
+                }).where(eq(users.email, userEmail)).catch(() => {});
               }
-            });
-          } catch (e) {}
+            }
+          } catch (userSyncErr) {
+            console.warn(`Non-fatal users table sync warning for ${raw7Phone}:`, userSyncErr);
+          }
 
           createdCount++;
         }));
@@ -15845,13 +15854,20 @@ app.post('/api/admin/maintenance/purge-cache', async (req, res) => {
     // Non-blocking fallback
   }
 
-  // Ensure users table has reset_token, phone, and whatsapp_otp columns
+  // Ensure users table has all expected columns
   try {
+    await sqlRaw`ALTER TABLE users ADD COLUMN IF NOT EXISTS "code" varchar(100);`;
     await sqlRaw`ALTER TABLE users ADD COLUMN IF NOT EXISTS "phone" varchar(50);`;
+    await sqlRaw`ALTER TABLE users ADD COLUMN IF NOT EXISTS "photo" text;`;
+    await sqlRaw`ALTER TABLE users ADD COLUMN IF NOT EXISTS "device_id" varchar(255);`;
+    await sqlRaw`ALTER TABLE users ADD COLUMN IF NOT EXISTS "is_banned" boolean DEFAULT false;`;
+    await sqlRaw`ALTER TABLE users ADD COLUMN IF NOT EXISTS "can_post" boolean DEFAULT true;`;
+    await sqlRaw`ALTER TABLE users ADD COLUMN IF NOT EXISTS "can_comment" boolean DEFAULT true;`;
     await sqlRaw`ALTER TABLE users ADD COLUMN IF NOT EXISTS "reset_token" varchar(255);`;
     await sqlRaw`ALTER TABLE users ADD COLUMN IF NOT EXISTS "reset_token_expires" timestamp;`;
     await sqlRaw`ALTER TABLE users ADD COLUMN IF NOT EXISTS "whatsapp_otp" varchar(20);`;
     await sqlRaw`ALTER TABLE users ADD COLUMN IF NOT EXISTS "whatsapp_otp_expires" timestamp;`;
+    await sqlRaw`ALTER TABLE users ADD COLUMN IF NOT EXISTS "last_login" timestamp;`;
   } catch (schemaErr) {
     // Non-blocking fallback
   }

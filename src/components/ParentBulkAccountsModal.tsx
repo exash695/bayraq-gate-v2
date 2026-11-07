@@ -320,7 +320,9 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
           });
 
           setHistoryLogs(strictlyFiltered);
-          localStorage.setItem(cacheKey, JSON.stringify(strictlyFiltered));
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(strictlyFiltered.slice(0, 30)));
+          } catch {}
         }
       }
     } catch (err) {
@@ -393,7 +395,9 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
 
       // 3. Update school-scoped local cache
       const cacheKey = getSchoolScopedCacheKey();
-      localStorage.setItem(cacheKey, JSON.stringify(historyLogs));
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify(historyLogs.slice(0, 30)));
+      } catch {}
 
       showToast('تم حفظ وتحديث أسماء وصفوف الطلاب في السجل وجميع الحسابات بنجاح ⚡', 'success');
     } catch (err: any) {
@@ -950,12 +954,14 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
 
     setIsProcessing(true);
     try {
+      const resolvedSchoolId = schoolId || schoolName || 'school1';
       const accountsList = validRows.map(row => ({
         studentName: row.studentName,
         phone: row.formattedPhone,
         username: row.formattedPhone,
         password: row.password,
         schoolName: schoolName,
+        schoolId: resolvedSchoolId,
         branch: adminBranch,
         role: 'parent',
         createdAt: new Date().toISOString(),
@@ -964,33 +970,88 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
         section: row.section || ''
       }));
 
-      // 1. Save directly to server
-      const response = await fetch('/api/auth/parent-bulk-accounts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          accounts: accountsList,
-          schoolId: schoolId || schoolName || 'school1'
-        })
-      });
+      // 1. Save directly to server (with automatic fallback to firestore_docs if users table query fails on remote server)
+      let primaryBulkSucceeded = false;
+      try {
+        const response = await fetch('/api/auth/parent-bulk-accounts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            accounts: accountsList,
+            schoolId: resolvedSchoolId
+          })
+        });
 
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error || errorData.message || 'فشل حفظ الحسابات في السيرفر');
+        if (response.ok) {
+          primaryBulkSucceeded = true;
+        }
+      } catch (bulkNetworkErr) {
+        console.warn('Primary parent-bulk-accounts call failed, engaging direct firestore_docs fallback:', bulkNetworkErr);
       }
 
-      // 2. Also keep local cache
-      const existingParentsStr = localStorage.getItem('berq_parent_accounts_cache') || '[]';
-      const existingParents = JSON.parse(existingParentsStr);
-      const updatedParents = [...existingParents, ...accountsList];
-      localStorage.setItem('berq_parent_accounts_cache', JSON.stringify(updatedParents));
+      if (!primaryBulkSucceeded) {
+        const FALLBACK_BATCH_SIZE = 10;
+        for (let i = 0; i < accountsList.length; i += FALLBACK_BATCH_SIZE) {
+          const chunk = accountsList.slice(i, i + FALLBACK_BATCH_SIZE);
+          await Promise.all(
+            chunk.map(async acc => {
+              const raw7Phone = String(acc.phone || '').replace(/^0+/, '').replace(/^\+?964/, '');
+              if (!raw7Phone) return;
+              const cleanPhone = `+964${raw7Phone}`;
+              const zero7Phone = `0${raw7Phone}`;
+              const payload = {
+                studentName: acc.studentName,
+                phone: cleanPhone,
+                rawPhone: raw7Phone,
+                zeroPhone: zero7Phone,
+                username: cleanPhone,
+                password: acc.password,
+                grade: acc.grade || '',
+                section: acc.section || '',
+                schoolId: resolvedSchoolId,
+                schoolName: schoolName,
+                branch: adminBranch,
+                role: 'parent',
+                createdAt: acc.createdAt,
+                isActive: true
+              };
+              try {
+                await fetch(`/api/firestore-docs/parent_accounts/${encodeURIComponent(cleanPhone)}`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(payload)
+                });
+              } catch {}
+              try {
+                await fetch(`/api/firestore-docs/parent_accounts/${encodeURIComponent(raw7Phone)}`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(payload)
+                });
+              } catch {}
+            })
+          );
+        }
+      }
+
+      // 2. Also keep local cache safely (prevent QuotaExceededError on mobile WebView)
+      try {
+        const existingParentsStr = localStorage.getItem('berq_parent_accounts_cache') || '[]';
+        const existingParents = JSON.parse(existingParentsStr);
+        const updatedParents = [...existingParents, ...accountsList].slice(-500);
+        localStorage.setItem('berq_parent_accounts_cache', JSON.stringify(updatedParents));
+      } catch (cacheErr) {
+        try {
+          localStorage.setItem('berq_parent_accounts_cache', JSON.stringify(accountsList.slice(-200)));
+        } catch {}
+      }
 
       // 3. Record Excel upload history entry
       const historyEntry: ExcelUploadHistoryEntry = {
         id: `upl_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
         fileName: uploadedFileName || `ملف_إكسل_${new Date().toLocaleDateString('ar-IQ').replace(/\//g, '-')}.xlsx`,
         schoolName: schoolName || 'مؤسسة بيرق',
-        schoolId: schoolId || 'school1',
+        schoolId: resolvedSchoolId,
         branch: adminBranch,
         totalRowsCount: rows.length,
         validAccountsCount: validRows.length,
@@ -1001,25 +1062,46 @@ export const ParentBulkAccountsModal: React.FC<ParentBulkAccountsModalProps> = (
       };
 
       try {
-        await fetch('/api/auth/parent-upload-history', {
+        const histRes = await fetch('/api/auth/parent-upload-history', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(historyEntry)
         });
+        if (!histRes.ok) {
+          await fetch(`/api/firestore-docs/parent_excel_uploads/${encodeURIComponent(historyEntry.id)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(historyEntry)
+          });
+        }
       } catch (histErr) {
-        console.error('Error logging upload history:', histErr);
+        try {
+          await fetch(`/api/firestore-docs/parent_excel_uploads/${encodeURIComponent(historyEntry.id)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(historyEntry)
+          });
+        } catch {}
       }
 
       const updatedHistory = [historyEntry, ...historyLogs];
       setHistoryLogs(updatedHistory);
       const cacheKey = getSchoolScopedCacheKey();
-      localStorage.setItem(cacheKey, JSON.stringify(updatedHistory));
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify(updatedHistory.slice(0, 30)));
+      } catch {
+        try {
+          localStorage.setItem(cacheKey, JSON.stringify(updatedHistory.slice(0, 10)));
+        } catch {}
+      }
 
-      logActivity({
-        action: 'إنشاء حسابات أولياء أمور إكسل',
-        details: `تم إنشاء ${validRows.length} حساب ولي أمر من ملف ${historyEntry.fileName} لمدرسة ${schoolName}`,
-        targetType: 'parent_accounts'
-      });
+      try {
+        logActivity({
+          action: 'إنشاء حسابات أولياء أمور إكسل',
+          details: `تم إنشاء ${validRows.length} حساب ولي أمر من ملف ${historyEntry.fileName} لمدرسة ${schoolName}`,
+          targetType: 'parent_accounts'
+        });
+      } catch {}
 
       setCreatedCount(validRows.length);
       setIsSuccess(true);

@@ -15,6 +15,7 @@ import {
   generateStudentCodes, 
   exportStudentsToCSV, 
   printStudentCards,
+  extractSectionFromText,
   isArchivedList
 } from '../utils/studentUtils';
 import { copyToClipboard } from '../utils/clipboard';
@@ -100,6 +101,8 @@ export const CodesSection: React.FC<CodesSectionProps> = ({
     address?: string; 
     gender: 'male' | 'female'; 
     grade: string; 
+    section?: string;
+    batchName?: string;
     discountType?: string;
     discountRate?: number;
     discountAmount?: number;
@@ -126,12 +129,15 @@ export const CodesSection: React.FC<CodesSectionProps> = ({
     if (availableGrades.includes(grade)) {
       setSelectedGrade(grade);
     }
+    const resolvedSection = extractSectionFromText(batchName, grade);
     setBulkStudents(parsedStudents.map(s => ({
       id: s.id || crypto.randomUUID(),
       name: s.name,
       address: s.address || '',
       gender: s.gender || (adminBranch === 'girls' ? 'female' : 'male'),
       grade: s.grade || grade,
+      section: s.section || resolvedSection || '',
+      batchName: s.batchName || batchName || '',
       discountType: s.discountType || 'NONE'
     })));
     setGeneratedCodes([]);
@@ -184,11 +190,14 @@ export const CodesSection: React.FC<CodesSectionProps> = ({
         }
       }
 
+      const listSection = extractSectionFromText(listToEdit.name, listToEdit.grade);
       setBulkStudents(listToEdit.students.map((s: any) => ({
         id: s.id || crypto.randomUUID(),
         name: s.name,
         gender: s.gender,
         grade: normalizeGradeName(s.grade),
+        section: s.section || listSection || '',
+        batchName: s.batchName || listToEdit.name || '',
         discountType: s.discountType || 'NONE',
         discountRate: s.discountRate,
         discountAmount: s.discountAmount,
@@ -196,14 +205,21 @@ export const CodesSection: React.FC<CodesSectionProps> = ({
       })));
       setGeneratedCodes(listToEdit.students.map((s: any) => ({
         ...s,
-        id: s.id || crypto.randomUUID()
+        id: s.id || crypto.randomUUID(),
+        section: s.section || listSection || ''
       })));
     }
   }, [listToEdit]);
 
   const handleGenerateCodes = () => {
+    const resolvedSec = extractSectionFromText(currentListName, selectedGrade);
+    const studentsWithSec = bulkStudents.map(s => ({
+      ...s,
+      section: s.section || resolvedSec || '',
+      batchName: s.batchName || currentListName || ''
+    }));
     const freshCodes = generateStudentCodes(
-      bulkStudents, 
+      studentsWithSec, 
       adminBranch, 
       tuitionFee, 
       discountRates, 
@@ -226,12 +242,12 @@ export const CodesSection: React.FC<CodesSectionProps> = ({
       showToast('لا توجد بيانات لتصديرها', 'error');
       return;
     }
-    exportStudentsToCSV(generatedCodes);
+    exportStudentsToCSV(generatedCodes, currentListName);
     showToast('تم تصدير ملف Excel بنجاح', 'success');
   };
 
   const handlePrint = () => {
-    printStudentCards(generatedCodes, schoolName);
+    printStudentCards(generatedCodes, currentListSchool || schoolName, currentListName, selectedGrade);
   };
 
   const handleGenerateAdminCode = async () => {
@@ -1890,15 +1906,19 @@ export const CodesSection: React.FC<CodesSectionProps> = ({
                          const normalizedFirstGrade = studentsWithFinance[0]?.grade ? normalizeGradeName(studentsWithFinance[0]?.grade) : '';
                          const resolvedListGrade = normalizedSelectedGrade || normalizedFirstGrade || 'أول ابتدائي';
 
+                         const resolvedListSection = extractSectionFromText(currentListName.trim(), resolvedListGrade);
                          const newList = {
                            id: listToEdit ? listToEdit.id : Date.now().toString(),
                            name: currentListName.trim() || `قائمة طلاب - ${resolvedListGrade}`,
                            grade: resolvedListGrade,
+                           section: resolvedListSection,
                            school: currentListSchool || schoolName,
                            date: listToEdit ? listToEdit.date : new Date().toLocaleDateString('ar-IQ'),
                            students: studentsWithFinance.map(s => ({
                              ...s,
-                             grade: normalizeGradeName(s.grade) || resolvedListGrade
+                             grade: normalizeGradeName(s.grade) || resolvedListGrade,
+                             section: extractSectionFromText(s.section || currentListName.trim(), resolvedListGrade) || s.section || '',
+                             listName: currentListName.trim() || `قائمة طلاب - ${resolvedListGrade}`
                            }))
                          };
                          
@@ -2032,7 +2052,12 @@ export const CodesSection: React.FC<CodesSectionProps> = ({
                             showToast('لا توجد بيانات طلاب بالطابعة', 'error');
                             return;
                           }
-                          printStudentCards(list.students, schoolName);
+                          printStudentCards(
+                            list.students,
+                            list.school || schoolName,
+                            list.section || list.name,
+                            list.grade || list.students?.[0]?.grade
+                          );
                         }}
                         className="px-2.5 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 rounded-xl text-xs font-black transition-all flex items-center gap-1 cursor-pointer"
                         title="طباعة بطاقات وأكواد هذه القائمة (PDF)"
@@ -2046,7 +2071,7 @@ export const CodesSection: React.FC<CodesSectionProps> = ({
                             showToast('لا توجد بيانات طلاب للتصدير', 'error');
                             return;
                           }
-                          exportStudentsToCSV(list.students);
+                          exportStudentsToCSV(list.students, list.section || list.name);
                         }}
                         className="px-2.5 py-1.5 bg-purple-500/10 hover:bg-purple-500/20 text-purple-400 border border-purple-500/20 rounded-xl text-xs font-black transition-all flex items-center gap-1"
                         title="تصدير هذه القائمة كملف إكسل"

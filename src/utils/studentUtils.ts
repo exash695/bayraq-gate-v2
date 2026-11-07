@@ -519,6 +519,7 @@ export const generateStudentCodes = (
     }));
 
     const finalGrade = normalizeGradeName(s.grade) || s.grade;
+    const resolvedSection = extractSectionFromText(s.section || s.className || s.division || s.batchName || s.listName || '', finalGrade);
 
     return {
       ...s,
@@ -528,6 +529,7 @@ export const generateStudentCodes = (
       parent: parentCode,
       parentCode: parentCode,
       grade: finalGrade,
+      section: resolvedSection || s.section || '',
       discountType: s.discountType || 'NONE',
       discountAmount,
       totalAmount,
@@ -544,22 +546,111 @@ export const generateStudentCodes = (
   });
 };
 
-export const exportStudentsToCSV = (generatedCodes: any[]) => {
-  const excelData = generatedCodes.map(code => ({
-    'اسم الطالب': code.name,
-    'الصف': code.grade || '',
-    'الشعبة': code.section || '',
-    'كود الطالب': code.student,
-    'كود ولي الأمر': code.parent,
-    'الخصم': `${code.discountAmount} د.ع`,
-    'مبلغ الاشتراك': `${code.totalAmount} د.ع`,
-    'المرحلة': code.grade || ''
-  }));
+export const extractSectionFromText = (rawText?: string, gradeName?: string): string => {
+  if (!rawText) return '';
+  let text = String(rawText).trim();
+  if (!text) return '';
+
+  // Ignore generic placeholder batch names
+  if (
+    text === 'وجبة جديدة' ||
+    text === 'قائمة طلاب' ||
+    text.endsWith('- وجبة جديدة') ||
+    text.startsWith('قائمة طلاب -')
+  ) {
+    const afterPrefix = text.replace(/^قائمة طلاب\s*[-–—]\s*/, '').replace(/\s*[-–—]\s*وجبة جديدة$/, '').trim();
+    if (!afterPrefix || normalizeGradeName(afterPrefix)) return '';
+    text = afterPrefix;
+  }
+
+  // 1. Explicit "شعبة X" or "قاعة X" pattern anywhere in string
+  const explicitMatch = text.match(/(?:شعبة|شعبه|الشعبة|الشعبه)\s*[:\-_]?\s*([^\s\-–—/()]+(?:\s+[^\s\-–—/()]+)?)/i);
+  if (explicitMatch && explicitMatch[1]) {
+    return explicitMatch[1].replace(/^(?:شعبة|شعبه|الشعبة|الشعبه)\s*/i, '').trim();
+  }
+
+  const hallMatch = text.match(/(?:قاعة|قاعه|فصل)\s*[:\-_]?\s*([^\-–—/()]+)/i);
+  if (hallMatch && hallMatch[0]) {
+    return hallMatch[0].trim();
+  }
+
+  // 2. Parentheses e.g. "الثالث المتوسط (أ)" or "(شعبة ب)"
+  const parenMatch = text.match(/\(([^)]+)\)/);
+  if (parenMatch && parenMatch[1]) {
+    const inner = parenMatch[1].replace(/^(?:شعبة|شعبه|الشعبة|الشعبه)\s*/i, '').trim();
+    if (inner && !normalizeGradeName(inner)) return inner;
+  }
+
+  // 3. Separator pattern e.g. "الثالث المتوسط - أ" or "الأول المتوسط / ب"
+  if (/[-–—/|\\]/.test(text)) {
+    const parts = text.split(/[-–—/|\\]/).map(p => p.trim()).filter(Boolean);
+    if (parts.length >= 2) {
+      const lastPart = parts[parts.length - 1]
+        .replace(/^(?:شعبة|شعبه|الشعبة|الشعبه|وجبة|وجبه)\s*/i, '')
+        .trim();
+      if (lastPart && lastPart !== 'جديدة' && !normalizeGradeName(lastPart)) {
+        return lastPart;
+      }
+    }
+  }
+
+  // 4. Trailing section letter/number after grade name e.g. "الثالث المتوسط أ"
+  const trailingAfterStage = text.match(/(?:الابتدائي|المتوسط|الإعدادي|الاعدادي|العلمي|الأدبي|الادبي|ابتدائي|متوسط|اعدادي|إعدادي|علمي|أدبي|ادبي)\s+([أبجدهوزحطيكلمنسعفصقرشتثخذضظغA-Za-z1-9]|هـ)$/i);
+  if (trailingAfterStage && trailingAfterStage[1]) {
+    return trailingAfterStage[1].trim();
+  }
+
+  // 5. If gradeName is known and text starts with gradeName, strip gradeName
+  if (gradeName) {
+    const cleanGrade = gradeName.trim();
+    if (cleanGrade && text.startsWith(cleanGrade) && text.length > cleanGrade.length) {
+      const remainder = text
+        .slice(cleanGrade.length)
+        .replace(/^[\s\-–—/:()]+/, '')
+        .replace(/^(?:شعبة|شعبه|الشعبة|الشعبه)\s*/i, '')
+        .trim();
+      if (remainder && !normalizeGradeName(remainder)) {
+        return remainder;
+      }
+    }
+  }
+
+  // 6. Direct short section value (e.g., "أ", "ب", "ج", "A", "1", "المتفوقين") that is NOT a grade name
+  if (text.length <= 20 && !normalizeGradeName(text) && !/(?:ابتدائي|متوسط|اعدادي|إعدادي|علمي|أدبي|ادبي|روضة|تمهيدي)/.test(text)) {
+    return text.replace(/^(?:شعبة|شعبه|الشعبة|الشعبه)\s*/i, '').trim();
+  }
+
+  return '';
+};
+
+export const exportStudentsToCSV = (generatedCodes: any[], batchOrSectionName?: string) => {
+  const excelData = generatedCodes.map(code => {
+    const gName = code.grade || '';
+    const secName = extractSectionFromText(
+      code.section || code.className || code.division || code.batchName || code.listName || batchOrSectionName || '',
+      gName
+    );
+    return {
+      'اسم الطالب': code.name,
+      'الصف': gName,
+      'الشعبة': secName,
+      'كود الطالب': code.student,
+      'كود ولي الأمر': code.parent,
+      'الخصم': `${code.discountAmount} د.ع`,
+      'مبلغ الاشتراك': `${code.totalAmount} د.ع`,
+      'المرحلة': gName
+    };
+  });
   
   exportToExcel(excelData, `قائمة_أكواد_الطلاب_${new Date().getTime()}.xlsx`, 'الأكواد');
 };
 
-export const printStudentCards = (generatedCodes: any[], schoolName: string) => {
+export const printStudentCards = (
+  generatedCodes: any[],
+  schoolName: string,
+  batchOrSectionName?: string,
+  defaultGrade?: string
+) => {
   const resolvedSchool = schoolName || 'المدرسة';
 
   if (!generatedCodes || generatedCodes.length === 0) {
@@ -575,35 +666,40 @@ export const printStudentCards = (generatedCodes: any[], schoolName: string) => 
 
     const cardsHtml = pageCodes.map((code) => {
       const sName = code.school || code.schoolName || resolvedSchool || 'المدرسة';
-      const gName = code.grade || code.stage || code.gradeName || 'غير محدد';
-      const secName = code.section || code.className || code.division || '';
+      const gName = code.grade || code.stage || code.gradeName || defaultGrade || 'غير محدد';
+      const rawSec = code.section || code.className || code.division || code.batchName || code.listName || batchOrSectionName || '';
+      const secName = extractSectionFromText(rawSec, gName) || extractSectionFromText(gName);
       const stName = code.name || code.studentName || code.fullName || 'طالب';
       const stCode = code.student || code.code || code.studentCode || '—';
       const pCode = code.parent || code.parentCode || '—';
 
       return `
         <div style="
-          border: 1.5px solid #cbd5e1;
-          border-radius: 10px;
-          padding: 10px 12px;
-          background: #ffffff;
           box-sizing: border-box;
+          border: 1.5px dashed #475569;
+          border-radius: 10px;
+          padding: 9px 12px;
+          background: #ffffff;
           display: flex;
           flex-direction: column;
           justify-content: space-between;
-          height: 100%;
-          direction: rtl;
           position: relative;
+          height: 100%;
+          min-height: 220px;
+          direction: rtl;
+          font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
         ">
+          <span style="position: absolute; top: -10px; right: 14px; background: #ffffff; padding: 0 6px; font-size: 10px; color: #64748b; font-weight: 700;">✂ قص من هنا</span>
+
           <div>
             <div style="
               background: #0f172a;
               color: #facc15;
-              padding: 5px 8px;
+              padding: 5px 10px;
               border-radius: 6px;
               text-align: center;
               font-weight: 800;
-              font-size: 12px;
+              font-size: 12.5px;
               margin-bottom: 6px;
             ">
               بَوّابة بيرق - ${sName}
@@ -618,43 +714,41 @@ export const printStudentCards = (generatedCodes: any[], schoolName: string) => 
             <div style="
               text-align: center;
               font-size: 13px;
-              font-weight: 900;
+              font-weight: 800;
               color: #0f172a;
-              margin-bottom: 8px;
+              margin-bottom: 6px;
               background: #e0f2fe;
               padding: 5px 8px;
               border-radius: 6px;
               border: 1px solid #bae6fd;
             ">
-              بطاقة الطالب: <span style="color: #0369a1; font-weight: 900;">${stName}</span>
+              بطاقة الطالب/ة: <span style="color: #0369a1; font-weight: 900;">${stName}</span>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px;">
+              <div style="flex: 1; display: flex; justify-content: space-between; align-items: center; font-size: 11px; background: #f1f5f9; padding: 4px 8px; border-radius: 5px; border: 1px solid #e2e8f0;">
+                <span style="color: #475569; font-weight: 700;">الصف الدراسي:</span>
+                <span style="color: #0284c7; font-weight: 900;">${gName}</span>
+              </div>
+              <div style="width: 38%; display: flex; justify-content: space-between; align-items: center; font-size: 11px; background: #f1f5f9; padding: 4px 8px; border-radius: 5px; border: 1px solid #e2e8f0;">
+                <span style="color: #475569; font-weight: 700;">الشعبة:</span>
+                <span style="color: #b45309; font-weight: 900;">${secName || '—'}</span>
+              </div>
             </div>
 
             <div style="
               background: #f8fafc;
               border: 1px solid #cbd5e1;
               border-radius: 6px;
-              padding: 8px 10px;
-              font-size: 11px;
+              padding: 6px 10px;
             ">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; border-bottom: 1px dashed #cbd5e1; padding-bottom: 4px;">
-                <span style="color: #475569; font-weight: 700;">الصف / المرحلة:</span>
-                <span style="font-weight: 800; color: #0284c7;">${gName}</span>
-              </div>
-              ${secName ? `
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; border-bottom: 1px dashed #cbd5e1; padding-bottom: 4px;">
-                <span style="color: #475569; font-weight: 700;">الشعبة:</span>
-                <span style="font-weight: 800; color: #b45309;">${secName}</span>
-              </div>
-              ` : ''}
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; border-bottom: 1px dashed #cbd5e1; padding-bottom: 4px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; margin-bottom: 4px; border-bottom: 1px dashed #cbd5e1; padding-bottom: 3px;">
                 <span style="color: #475569; font-weight: 700;">كود الطالب:</span>
-                <span style="font-family: monospace; font-weight: 900; font-size: 13px; color: #dc2626; direction: ltr;">${stCode}</span>
+                <span style="font-family: monospace; font-weight: 900; font-size: 13.5px; color: #dc2626; direction: ltr;">${stCode}</span>
               </div>
-                <span style="font-family: monospace; font-weight: 900; font-size: 13px; color: #dc2626; direction: ltr;">${stCode}</span>
-              </div>
-              <div style="display: flex; justify-content: space-between; align-items: center;">
+              <div style="display: flex; justify-content: space-between; align-items: center; font-size: 11.5px;">
                 <span style="color: #475569; font-weight: 700;">كود ولي الأمر:</span>
-                <span style="font-family: monospace; font-weight: 900; font-size: 13px; color: #0284c7; direction: ltr;">${pCode}</span>
+                <span style="font-family: monospace; font-weight: 900; font-size: 13.5px; color: #0284c7; direction: ltr;">${pCode}</span>
               </div>
             </div>
           </div>
@@ -680,9 +774,9 @@ export const printStudentCards = (generatedCodes: any[], schoolName: string) => 
         overflow: hidden;
         margin: 0 auto;
       ">
-        <div style="text-align: center; margin-bottom: 12px; border-bottom: 2px solid #0284c7; padding-bottom: 6px;">
-          <h2 style="font-size: 16px; color: #0f172a; font-weight: 900; margin: 0;">بَوّابة بيرق التعليمية - بطاقات وأكواد دخول الطلاب</h2>
-          <p style="font-size: 11px; color: #64748b; margin-top: 2px; font-weight: 700;">مدرسة ${resolvedSchool} • صفحة ${pageIdx + 1} من ${totalPages} • إجمالي البطاقات: ${generatedCodes.length}</p>
+        <div style="text-align: center; margin-bottom: 14px; border-bottom: 2px solid #0284c7; padding-bottom: 8px;">
+          <h2 style="font-size: 17px; color: #0f172a; font-weight: 900; margin: 0;">بَوّابة بيرق التعليمية - بطاقات وأكواد دخول الطلاب</h2>
+          <p style="font-size: 11px; color: #64748b; margin-top: 3px; font-weight: 700;">مدرسة ${resolvedSchool}${batchOrSectionName ? ` • ${batchOrSectionName}` : ''} • صفحة ${pageIdx + 1} من ${totalPages} • إجمالي البطاقات: ${generatedCodes.length}</p>
         </div>
 
         <div style="

@@ -6,12 +6,13 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { exportToExcel } from '../lib/exportUtils';
-import { normalizeGradeName, generateStudentCodes } from '../utils/studentUtils';
+import { normalizeGradeName, generateStudentCodes, extractSectionFromText } from '../utils/studentUtils';
 
 export interface ParsedBatchStudent {
   id: string;
   name: string;
   grade: string;
+  section?: string;
   batchName: string;
   address?: string;
   discountType?: string;
@@ -138,7 +139,15 @@ export const ExcelBatchImportModal: React.FC<ExcelBatchImportModalProps> = ({
           const rawGrade = getColValue(row, ['الصف', 'المرحلة', 'grade', 'class']);
           const detectedGrade = normalizeGradeName(rawGrade) || availableGrades[0] || 'الأول المتوسط';
 
-          const batchName = getColValue(row, ['الشعبة', 'الوجبة', 'اسم الوجبة', 'القائمة', 'section', 'batch']) || `${detectedGrade} - وجبة جديدة`;
+          const rawBatchOrSection = getColValue(row, ['الشعبة', 'الوجبة', 'اسم الوجبة', 'القائمة', 'section', 'batch']);
+          const studentSection = extractSectionFromText(rawBatchOrSection, detectedGrade) || extractSectionFromText(rawGrade, detectedGrade);
+          let batchName = rawBatchOrSection;
+          if (!batchName) {
+            batchName = studentSection ? `${detectedGrade} - شعبة ${studentSection}` : `${detectedGrade} - وجبة جديدة`;
+          } else if (studentSection && batchName.length <= 12 && !batchName.includes(detectedGrade)) {
+            batchName = `${detectedGrade} - ${batchName.includes('شعبة') || batchName.includes('قاعة') ? batchName : `شعبة ${studentSection}`}`;
+          }
+
           const address = getColValue(row, ['السكن', 'العنوان', 'المنطقة', 'address', 'location']);
           const discountStr = getColValue(row, ['الخصم', 'نوع الخصم', 'النسبة', 'discount']);
 
@@ -155,6 +164,7 @@ export const ExcelBatchImportModal: React.FC<ExcelBatchImportModalProps> = ({
             id: crypto.randomUUID(),
             name,
             grade: detectedGrade,
+            section: studentSection,
             batchName,
             address,
             discountType,
