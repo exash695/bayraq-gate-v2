@@ -36,6 +36,7 @@ import {
   system_poses, system_pose_history, system_settings, bairaq_activities
 } from "./src/db/schema";
 import { sql } from "drizzle-orm";
+import { isGradeLocked, isPrivilegedCommunityRole } from "./src/utils/gradeLockMatcher";
 
 // Removed top-level vite import
 import path from "path";
@@ -2873,6 +2874,145 @@ async function startServer() {
     }
 
     return config;
+  };
+
+  const checkCommunityPostingAllowed = async (params: {
+    schoolId?: string | null;
+    userId?: string | null;
+    type?: string | null;
+    grade?: string | null;
+    kind: 'post' | 'story';
+  }): Promise<{ allowed: boolean; status?: number; message?: string }> => {
+    try {
+      const rawSchoolId = String(params.schoolId || 'school1').trim() || 'school1';
+      const rawUserId = String(params.userId || '').trim();
+      const claimedType = String(params.type || 'student').trim().toLowerCase();
+
+      let matchedStudent: any = null;
+      let matchedTeacher: any = null;
+      let matchedUser: any = null;
+
+      if (rawUserId && rawUserId !== 'anonymous' && rawUserId !== 'guest') {
+        const studentMatches = await db
+          .select()
+          .from(students)
+          .where(
+            or(
+              eq(students.id, rawUserId),
+              eq(students.code, rawUserId),
+              eq(students.id, `${rawSchoolId}_${rawUserId}`),
+            ),
+          )
+          .limit(1);
+        matchedStudent = studentMatches[0] || null;
+
+        if (!matchedStudent) {
+          const teacherMatches = await db
+            .select()
+            .from(teachers)
+            .where(or(eq(teachers.id, rawUserId), eq(teachers.code, rawUserId)))
+            .limit(1);
+          matchedTeacher = teacherMatches[0] || null;
+        }
+
+        if (!matchedStudent && !matchedTeacher) {
+          const userMatches = await db
+            .select()
+            .from(users)
+            .where(eq(users.id, rawUserId))
+            .limit(1);
+          matchedUser = userMatches[0] || null;
+        }
+      }
+
+      if (matchedStudent) {
+        if (matchedStudent.isBanned || matchedStudent.canPost === false) {
+          return {
+            allowed: false,
+            status: 403,
+            message: 'تم تقييد صلاحية النشر لديك من قِبل إدارة المدرسة.',
+          };
+        }
+      }
+
+      if (matchedTeacher) {
+        if (matchedTeacher.isBanned || matchedTeacher.canPost === false) {
+          return {
+            allowed: false,
+            status: 403,
+            message: 'تم تقييد صلاحية النشر لديك من قِبل الإدارة.',
+          };
+        }
+      }
+
+      if (matchedUser) {
+        if (matchedUser.isBanned || matchedUser.canPost === false) {
+          return {
+            allowed: false,
+            status: 403,
+            message: 'تم تقييد صلاحية النشر لديك من قِبل الإدارة.',
+          };
+        }
+      }
+
+      // Authoritative privilege check: students cannot spoof teacher/admin type
+      const isPrivileged =
+        !matchedStudent &&
+        (Boolean(matchedTeacher) ||
+          (matchedUser
+            ? isPrivilegedCommunityRole(false, matchedUser.role)
+            : isPrivilegedCommunityRole(false, claimedType)));
+
+      if (isPrivileged) {
+        return { allowed: true };
+      }
+
+      const schoolIdsToCheck = Array.from(
+        new Set([matchedStudent?.schoolId, rawSchoolId].filter(Boolean) as string[]),
+      );
+
+      for (const sid of schoolIdsToCheck) {
+        const config = await getSchoolConfigWithDefaults(sid);
+        if (!config) continue;
+
+        if (params.kind === 'post') {
+          if (config.communityLockAll === true) {
+            return {
+              allowed: false,
+              status: 403,
+              message: 'النشر في الساحة مقفل حالياً من قِبل إدارة المدرسة.',
+            };
+          }
+          const lockedGrades = Array.isArray(config.communityLockGrades)
+            ? (config.communityLockGrades as string[])
+            : [];
+          if (isGradeLocked([matchedStudent?.grade, params.grade], lockedGrades)) {
+            return {
+              allowed: false,
+              status: 403,
+              message: 'النشر في الساحة مقفل حالياً لصفك الدراسي من قِبل إدارة المدرسة.',
+            };
+          }
+        } else if (params.kind === 'story') {
+          if (config.storiesLock === true) {
+            return {
+              allowed: false,
+              status: 403,
+              message: 'النشر في حالات التميز مقفل حالياً من قِبل إدارة المدرسة.',
+            };
+          }
+        }
+      }
+
+      return { allowed: true };
+    } catch (lockErr) {
+      console.error('[CommunityLockCheck] Error verifying posting lock:', lockErr);
+      return {
+        allowed: false,
+        status: 503,
+        message: 'تعذر التحقق من صلاحيات النشر حالياً، يرجى المحاولة مجدداً.',
+      };
+    }
   };
 
   const updateStudentsFinanceOnConfigChange = async (schoolId: string, config: any) => {
@@ -6035,18 +6175,101 @@ async function startServer() {
 
    app.post('/api/activation-codes/generate', requireRole(['admin', 'admin-boys', 'admin-girls', 'manager', 'developer']), async (req, res) => {
     try {
-      const { schoolId, role, count, prefix } = req.body;
-      const numCount = Number(count) || 1;
+      const {
+        schoolId,
+        role,
+        count,
+        prefix,
+        instructorId,
+        instructorName,
+        subject,
+        grade,
+        bookstore,
+        scopeType,
+        scopeId,
+        scopeTitle,
+        channel,
+        cardPriceIqd,
+      } = req.body || {};
+      const numCount = Math.min(500, Math.max(1, Number(count) || 1));
       const results = [];
-      
+
+      // Strictly enforce Latin uppercase alphanumeric prefix (never allow Arabic/non-ASCII chars in codes)
+      const sanitizedPrefix = String(prefix || 'ACAD')
+        .toUpperCase()
+        .replace(/[^A-Z0-9-]/g, '')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '') || 'ACAD';
+
+      // Cryptographically secure unambiguous alphabet (excludes 0, O, 1, I to avoid reading errors on printed cards)
+      const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const generateSecureSegment = (len: number): string => {
+        const bytes = crypto.randomBytes(len);
+        let out = '';
+        for (let b = 0; b < len; b++) {
+          out += ALPHABET[bytes[b] % ALPHABET.length];
+        }
+        return out;
+      };
+
+      const cleanInstructorId = typeof instructorId === 'string' ? instructorId.trim() : '';
+      const hasCourseBinding = Boolean(cleanInstructorId) && (schoolId === 'general' || schoolId === 'academy' || !schoolId);
+
+      // Validate hierarchical scope & distribution channel
+      const validScopes = new Set(['course', 'chapter', 'lecture']);
+      const cleanScopeType: 'course' | 'chapter' | 'lecture' =
+        cleanInstructorId === 'ALL'
+          ? 'course'
+          : validScopes.has(String(scopeType || ''))
+          ? (String(scopeType) as 'course' | 'chapter' | 'lecture')
+          : 'course';
+      const cleanScopeId =
+        cleanScopeType === 'course' ? '' : String(scopeId || '').trim().slice(0, 120);
+      const cleanScopeTitle = String(
+        scopeTitle ||
+          (cleanInstructorId === 'ALL'
+            ? 'الباقة الشاملة — جميع الدورات'
+            : cleanScopeType === 'chapter'
+            ? 'فصل محدد'
+            : cleanScopeType === 'lecture'
+            ? 'محاضرة محددة'
+            : 'الدورة الكاملة')
+      ).slice(0, 160);
+
+      const validChannels = new Set(['bookstore', 'online_whatsapp', 'grant']);
+      const cleanChannel: 'bookstore' | 'online_whatsapp' | 'grant' = validChannels.has(String(channel || ''))
+        ? (String(channel) as 'bookstore' | 'online_whatsapp' | 'grant')
+        : 'bookstore';
+
+      const cleanBookstore = String(
+        bookstore ||
+          (cleanChannel === 'online_whatsapp'
+            ? 'مبيعات أونلاين (واتساب)'
+            : cleanChannel === 'grant'
+            ? 'منحة / كود مجاني'
+            : 'مكتبة معتمدة')
+      )
+        .trim()
+        .slice(0, 120);
+
+      const cleanPrice =
+        cardPriceIqd !== undefined && cardPriceIqd !== '' && !Number.isNaN(Number(cardPriceIqd))
+          ? Math.max(0, Number(cardPriceIqd))
+          : undefined;
+
+      const batchCreatedAt = new Date().toISOString();
+      const batchId = `BCH-${Date.now().toString(36).toUpperCase().slice(-5)}-${generateSecureSegment(4)}`;
+      const generatedCodeStrings: string[] = [];
+
       for (let i = 0; i < numCount; i++) {
         let code = '';
         let exists = true;
         let retries = 0;
-        
-        while (exists && retries < 15) {
-          const randomStr = Math.random().toString(36).substring(2, 10).toUpperCase(); // 8 characters for extreme uniqueness
-          code = `${prefix || 'ACT'}-${randomStr}`;
+
+        while (exists && retries < 20) {
+          const part1 = generateSecureSegment(4);
+          const part2 = generateSecureSegment(4);
+          code = `${sanitizedPrefix}-${part1}-${part2}`;
           const existing = await db.select().from(activation_codes).where(eq(activation_codes.code, code)).limit(1);
           if (existing.length === 0) {
             exists = false;
@@ -6055,7 +6278,7 @@ async function startServer() {
         }
 
         const newCode = await db.insert(activation_codes).values({
-          id: `act_${Date.now()}_${i}_${Math.floor(Math.random() * 1000)}`,
+          id: `act_${Date.now()}_${i}_${crypto.randomBytes(3).toString('hex')}`,
           code,
           schoolId: schoolId || 'general',
           used: false,
@@ -6064,9 +6287,66 @@ async function startServer() {
           createdAt: new Date()
         }).returning();
         results.push(newCode[0]);
+        generatedCodeStrings.push(code);
+
+        if (hasCourseBinding) {
+          const bindingPath = `academy_code_bindings/${code}`;
+          const bindingData = {
+            code,
+            batchId,
+            instructorId: cleanInstructorId,
+            instructorName: String(instructorName || (cleanInstructorId === 'ALL' ? 'الباقة الشاملة' : 'أكاديمية بيرق الرقمية')).slice(0, 120),
+            subject: String(subject || (cleanInstructorId === 'ALL' ? 'جميع المواد' : 'المنهج المقرر')).slice(0, 80),
+            grade: String(grade || '').slice(0, 80),
+            scopeType: cleanScopeType,
+            scopeId: cleanScopeId || undefined,
+            scopeTitle: cleanScopeTitle,
+            channel: cleanChannel,
+            bookstore: cleanBookstore,
+            cardPriceIqd: cleanPrice,
+            revoked: false,
+            createdAt: batchCreatedAt,
+          };
+          await db.insert(firestore_docs).values({
+            path: bindingPath,
+            data: bindingData,
+            updatedAt: new Date(),
+          }).onConflictDoUpdate({
+            target: firestore_docs.path,
+            set: { data: bindingData, updatedAt: new Date() },
+          });
+        }
       }
-      
-      res.json({ success: true, codes: results });
+
+      // Persist immutable batch record for live instructor transparency ledger
+      if (hasCourseBinding && generatedCodeStrings.length > 0) {
+        const batchDoc = {
+          batchId,
+          instructorId: cleanInstructorId,
+          instructorName: String(instructorName || (cleanInstructorId === 'ALL' ? 'الباقة الشاملة' : 'أكاديمية بيرق الرقمية')).slice(0, 120),
+          subject: String(subject || (cleanInstructorId === 'ALL' ? 'جميع المواد' : 'المنهج المقرر')).slice(0, 80),
+          grade: String(grade || '').slice(0, 80),
+          scopeType: cleanScopeType,
+          scopeId: cleanScopeId || undefined,
+          scopeTitle: cleanScopeTitle,
+          channel: cleanChannel,
+          bookstore: cleanBookstore,
+          cardPriceIqd: cleanPrice,
+          count: generatedCodeStrings.length,
+          codes: generatedCodeStrings,
+          createdAt: batchCreatedAt,
+        };
+        await db.insert(firestore_docs).values({
+          path: `academy_code_batches/${batchId}`,
+          data: batchDoc,
+          updatedAt: new Date(),
+        }).onConflictDoUpdate({
+          target: firestore_docs.path,
+          set: { data: batchDoc, updatedAt: new Date() },
+        });
+      }
+
+      res.json({ success: true, batchId, codes: results });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }
@@ -6075,8 +6355,42 @@ async function startServer() {
   app.delete('/api/activation-codes/:id', requireRole(['admin', 'admin-boys', 'admin-girls', 'manager', 'developer']), async (req, res) => {
     try {
       const { id } = req.params;
+      const existingRows = await db.select().from(activation_codes).where(eq(activation_codes.id, id)).limit(1);
+      const row = existingRows[0];
+
+      if (row) {
+        const bindingPath = `academy_code_bindings/${row.code}`;
+        const bindDocs = await db.select().from(firestore_docs).where(eq(firestore_docs.path, bindingPath)).limit(1);
+        const existingBinding = (bindDocs[0]?.data as any) || null;
+
+        // Protect instructor financial transparency: never allow silent deletion of redeemed academy codes
+        if (existingBinding && row.used) {
+          return res.status(400).json({
+            success: false,
+            message: 'لا يمكن حذف كود تم تفعيله مسبقاً من قِبل طالب حفاظاً على شفافية السجل المالي للأستاذ.'
+          });
+        }
+
+        // For unused academy codes, mark revoked in the append-only audit binding before disabling redemption
+        if (existingBinding) {
+          const updatedBinding = {
+            ...existingBinding,
+            revoked: true,
+            revokedAt: new Date().toISOString(),
+          };
+          await db.insert(firestore_docs).values({
+            path: bindingPath,
+            data: updatedBinding,
+            updatedAt: new Date(),
+          }).onConflictDoUpdate({
+            target: firestore_docs.path,
+            set: { data: updatedBinding, updatedAt: new Date() },
+          });
+        }
+      }
+
       await db.delete(activation_codes).where(eq(activation_codes.id, id));
-      res.json({ success: true });
+      res.json({ success: true, revoked: true });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
     }
@@ -6225,6 +6539,20 @@ async function startServer() {
   app.post('/api/pulse/posts', async (req, res) => {
     try {
       const { id, userId, userName, content, mediaUrl, type, grade, schoolId } = req.body;
+      const lockCheck = await checkCommunityPostingAllowed({
+        schoolId,
+        userId,
+        type,
+        grade,
+        kind: 'post',
+      });
+      if (!lockCheck.allowed) {
+        return res.status(lockCheck.status || 403).json({
+          success: false,
+          locked: true,
+          message: lockCheck.message || 'النشر في الساحة مقفل حالياً.',
+        });
+      }
       const newPost = await db.insert(community_posts).values({
         id, userId, userName, content, mediaUrl, type, grade, schoolId
       }).returning();
@@ -6237,7 +6565,9 @@ async function startServer() {
   app.delete('/api/pulse/posts/:id', async (req, res) => {
     try {
       const { id } = req.params;
+      await db.delete(community_comments).where(eq(community_comments.postId, id));
       await db.delete(community_posts).where(eq(community_posts.id, id));
+      realtimeServerInstance?.broadcastManual('community_posts', id, 'DELETE', { id });
       res.json({ success: true });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
@@ -8726,6 +9056,20 @@ async function startServer() {
   app.post('/api/pulse/posts', async (req, res) => {
     try {
       const { id, schoolId, userId, userName, content, mediaUrl, type, grade } = req.body;
+      const lockCheck = await checkCommunityPostingAllowed({
+        schoolId,
+        userId,
+        type,
+        grade,
+        kind: 'post',
+      });
+      if (!lockCheck.allowed) {
+        return res.status(lockCheck.status || 403).json({
+          success: false,
+          locked: true,
+          message: lockCheck.message || 'النشر في الساحة مقفل حالياً.',
+        });
+      }
       
       await db.insert(community_posts).values({
         id: id || `post_${Date.now()}`,
@@ -8749,9 +9093,10 @@ async function startServer() {
   app.delete('/api/pulse/posts/:id', async (req, res) => {
     try {
       const { id } = req.params;
-      await db.delete(community_posts).where(eq(community_posts.id, id));
-      // حذف التعليقات المرتبطة
+      // حذف التعليقات المرتبطة أولاً لتفادي تعارض المفتاح الأجنبي
       await db.delete(community_comments).where(eq(community_comments.postId, id));
+      await db.delete(community_posts).where(eq(community_posts.id, id));
+      realtimeServerInstance?.broadcastManual('community_posts', id, 'DELETE', { id });
       res.json({ success: true });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
@@ -9170,7 +9515,7 @@ async function startServer() {
         }
       };
 
-      const isTeacherPrefix = cleanCode.startsWith('TCH-');
+      const isTeacherPrefix = cleanCode.startsWith('TCH-') || cleanCode.startsWith('PROF-');
       const isAdminPrefix = cleanCode.startsWith('ADM-') || cleanCode.startsWith('ADMB-') || cleanCode.startsWith('ADMG-') || cleanCode === '112233';
       const isParentPrefix = cleanCode.startsWith('PAR-') || cleanCode.startsWith('PCODE-');
       const isDriverPrefix = cleanCode.startsWith('DRI-') || cleanCode.startsWith('DRV-');
@@ -9321,7 +9666,12 @@ async function startServer() {
         }
 
         if (tchs.length > 0) {
-          if (targetSchoolId && targetSchoolId !== 'all') {
+          const isAcademyLogin =
+            cleanCode.startsWith('PROF-') ||
+            targetSchoolId === 'general' ||
+            targetSchoolId === 'academy';
+
+          if (targetSchoolId && targetSchoolId !== 'all' && !isAcademyLogin) {
             const compatible = tchs.filter(t => areSchoolsCompatible(t.schoolId, targetSchoolId));
             if (compatible.length > 0) {
               teacherDirectList = compatible;
@@ -9414,6 +9764,10 @@ async function startServer() {
           if (studentList.length === 0 && parentList.length === 0) {
             const actCodes = await db.select().from(activation_codes).where(eq(activation_codes.code, cleanCode));
             for (const act of actCodes) {
+              if ((act.role || '').toLowerCase() === 'teacher') {
+                activationList = [act];
+                break;
+              }
               if (targetSchoolId && targetSchoolId !== 'all' && !areSchoolsCompatible(act.schoolId, targetSchoolId)) continue;
               studentList = [{
                 id: act.id,
@@ -9505,7 +9859,7 @@ async function startServer() {
         if (effectiveRole === 'student') {
           const upperCode = code.toUpperCase();
           if (upperCode.startsWith('ADM-') || upperCode.startsWith('ADMB-') || upperCode.startsWith('ADMG-') || upperCode === '112233') effectiveRole = 'admin';
-          else if (upperCode.startsWith('TCH-')) effectiveRole = 'teacher';
+          else if (upperCode.startsWith('TCH-') || upperCode.startsWith('PROF-')) effectiveRole = 'teacher';
           else if (upperCode.startsWith('PAR-') || upperCode.startsWith('PCODE-')) effectiveRole = 'parent';
           else if (upperCode.startsWith('DRV-') || upperCode.startsWith('DRI-')) effectiveRole = 'driver';
         }
@@ -13934,6 +14288,21 @@ app.delete('/api/system_errors/:id', async (req, res) => {
       const views = body.views || [];
       const expiresAt = body.expiresAt ? new Date(body.expiresAt) : new Date(Date.now() + 24 * 60 * 60 * 1000);
 
+      const lockCheck = await checkCommunityPostingAllowed({
+        schoolId,
+        userId,
+        type: body.type || body.role || 'student',
+        grade: body.grade || null,
+        kind: 'story',
+      });
+      if (!lockCheck.allowed) {
+        return res.status(lockCheck.status || 403).json({
+          success: false,
+          locked: true,
+          message: lockCheck.message || 'النشر في حالات التميز مقفل حالياً.',
+        });
+      }
+
       const newStory: any = {
         id,
         schoolId,
@@ -14139,6 +14508,21 @@ app.delete('/api/system_errors/:id', async (req, res) => {
       const isPinned = Boolean(body.isPinned ?? body.is_pinned ?? false);
       const isLocked = Boolean(body.isLocked ?? body.is_locked ?? false);
 
+      const lockCheck = await checkCommunityPostingAllowed({
+        schoolId,
+        userId,
+        type,
+        grade,
+        kind: 'post',
+      });
+      if (!lockCheck.allowed) {
+        return res.status(lockCheck.status || 403).json({
+          success: false,
+          locked: true,
+          message: lockCheck.message || 'النشر في الساحة مقفل حالياً.',
+        });
+      }
+
       const newPost: any = {
         id,
         schoolId,
@@ -14271,8 +14655,8 @@ app.delete('/api/system_errors/:id', async (req, res) => {
   const handleDeleteCommunityPost = async (req: express.Request, res: express.Response) => {
     try {
       const { id } = req.params;
-      await db.delete(community_posts).where(eq(community_posts.id, id));
       await db.delete(community_comments).where(eq(community_comments.postId, id));
+      await db.delete(community_posts).where(eq(community_posts.id, id));
       realtimeServerInstance?.broadcastManual('community_posts', id, 'DELETE', { id });
       res.json({ success: true });
     } catch (error: any) {
@@ -14940,6 +15324,727 @@ app.delete('/api/system_errors/:id', async (req, res) => {
 
   app.patch('/api/firestore-docs/:col/:id', handleFirestoreDocUpdate);
   app.post('/api/firestore-docs/:col/:id', handleFirestoreDocUpdate);
+
+  // --- Academy Instructor AI Co-Pilot Endpoint (Server-Side Gemini API) ---
+  app.post('/api/academy/ai-copilot', async (req, res) => {
+    try {
+      const {
+        mode,
+        subject = 'المنهج الدراسي',
+        grade = 'السادس العلمي',
+        topic = '',
+        content = '',
+        count = 5,
+        difficulty = 'medium',
+        instructorName = '',
+        imageBase64 = '',
+        imageMimeType = ''
+      } = req.body || {};
+
+      const validModes = ['quiz', 'summary_flashcards', 'copywriter', 'challenge60'];
+      if (!validModes.includes(mode)) {
+        return res.status(400).json({
+          success: false,
+          message: 'نوع أداة الذكاء الاصطناعي غير صالح'
+        });
+      }
+
+      const cleanTopic = String(topic || '').trim();
+      const cleanContent = String(content || '').trim();
+
+      // Validate optional uploaded image (base64)
+      let validImagePart: { inlineData: { mimeType: string; data: string } } | null = null;
+      if (imageBase64 && typeof imageBase64 === 'string') {
+        const strippedBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim();
+        const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+        const normalizedMime = String(imageMimeType || 'image/jpeg').toLowerCase().trim();
+        const safeMime = normalizedMime === 'image/jpg' ? 'image/jpeg' : normalizedMime;
+
+        if (!allowedMimes.includes(normalizedMime)) {
+          return res.status(400).json({
+            success: false,
+            message: 'صيغة الصورة غير مدعومة، يرجى رفع صورة بصيغة JPG أو PNG أو WEBP'
+          });
+        }
+
+        // Max ~7.5MB base64 string (~5.5MB binary image)
+        if (strippedBase64.length > 7_500_000) {
+          return res.status(413).json({
+            success: false,
+            message: 'حجم الصورة كبير جداً، يرجى اختيار صورة أصغر'
+          });
+        }
+
+        if (strippedBase64.length > 50) {
+          validImagePart = {
+            inlineData: {
+              mimeType: safeMime,
+              data: strippedBase64
+            }
+          };
+        }
+      }
+
+      if (!cleanTopic && !cleanContent && !validImagePart) {
+        return res.status(400).json({
+          success: false,
+          message: 'يرجى كتابة عنوان الدرس أو رفع صورة من الكتاب/الملزمة أولاً'
+        });
+      }
+
+      const safeCount = Math.min(15, Math.max(3, Number(count) || 5));
+      const diffMap: Record<string, string> = {
+        easy: 'سهل وتأسيسي',
+        medium: 'متوسط بمستوى الأسئلة الوزارية المعتادة',
+        hard: 'متقدم وبمستوى الأسئلة الوزارية الإثرائية الصعبة'
+      };
+      const diffLabel = diffMap[String(difficulty)] || diffMap.medium;
+      const imageDirective = validImagePart
+        ? `\nمهم جداً: تم إرفاق صورة من صفحة كتاب أو ملزمة أو ملاحظات الأستاذ. اقرأ جميع النصوص والتعاريف والقوانين والمعادلات والرسوم الموجودة في الصورة بدقة عالية واستخرج المحتوى المطلوب مباشرة من الصورة المرفقة.`
+        : '';
+
+      let prompt = '';
+      if (mode === 'quiz') {
+        prompt = `أنت خبير تربوي ومعد أسئلة وزارية للمناهج العراقية في مادة "${subject}" للمرحلة "${grade}".${imageDirective}
+قم بتوليد ${safeCount} أسئلة اختيار من متعدد احترافية ودقيقة علمياً حول الموضوع التالي:
+${cleanTopic ? `العنوان: ${cleanTopic}` : 'العنوان: استخلص عنواناً مناسباً من محتوى الصورة المرفقة'}
+${cleanContent ? `النص أو التفاصيل المرجعية:\n${cleanContent}` : ''}
+مستوى الصعوبة: ${diffLabel}.
+
+أعد الإجابة بصيغة JSON صالحة تماماً بدون أي نص إضافي خارج JSON، وفق هذا الهيكل:
+{
+  "examTitle": "عنوان مقترح للاختبار",
+  "questions": [
+    {
+      "question": "نص السؤال بوضوح ودقة علمية",
+      "options": ["الخيار الأول", "الخيار الثاني", "الخيار الثالث", "الخيار الرابع"],
+      "correctIndex": 0,
+      "explanation": "شرح مختصر ومفيد لسبب صحة الإجابة",
+      "difficulty": "medium"
+    }
+  ]
+}
+تأكد أن كل سؤال يحتوي على 4 خيارات بالضبط وأن correctIndex رقم صحيح بين 0 و 3.`;
+      } else if (mode === 'summary_flashcards') {
+        prompt = `أنت مساعد أكاديمي متخصص في تبسيط المناهج العراقية لمادة "${subject}" (${grade}).${imageDirective}
+قم بتحويل المحتوى التالي إلى ملخص ذهبي مركّز وبطاقات مراجعة سريعة (Flashcards):
+${cleanTopic ? `العنوان: ${cleanTopic}` : 'العنوان: استخلص عنوان الدرس من الصورة المرفقة'}
+${cleanContent ? `المحتوى المرجعي:\n${cleanContent}` : ''}
+
+أعد الإجابة بصيغة JSON صالحة تماماً وفق الهيكل التالي:
+{
+  "summaryPoints": [
+    "نقطة ملخص ذهبية واضحة ومباشرة...",
+    "..."
+  ],
+  "flashcards": [
+    {
+      "front": "سؤال أو مصطلح أو قانون مهم على وجه البطاقة",
+      "back": "الإجابة الدقيقة والمركزة على ظهر البطاقة"
+    }
+  ]
+}
+أنشئ 6 نقاط ملخص ذهبية و 6 بطاقات حفظ (Flashcards) احترافية ومفيدة للامتحان.`;
+      } else if (mode === 'copywriter') {
+        prompt = `أنت خبير تسويق وتصميم مناهج تعليمية لمنصات الدورات الإلكترونية العربية.${imageDirective}
+اكتب وصفاً احترافياً وجذاباً لدورة إلكترونية للأستاذ "${instructorName || 'المحاضر'}" في مادة "${subject}" للمرحلة "${grade}".
+${cleanTopic || cleanContent ? `محاور الدورة أو ملاحظات الأستاذ: ${cleanTopic} ${cleanContent ? `\n${cleanContent}` : ''}` : 'اعتمد على الفهرس أو المحتوى الظاهر في الصورة المرفقة لصياغة الوصف وخطة المحاضرات.'}
+
+أعد الإجابة بصيغة JSON صالحة تماماً وفق الهيكل التالي:
+{
+  "courseTitle": "عنوان جذاب ومهني للدورة",
+  "courseDescription": "وصف تسويقي وتعليمي واضح ومنسق في فقرتين يوضح قيمة الدورة للطالب",
+  "learningOutcomes": [
+    "مخرج تعليمي واضح سيتقنه الطالب بعد الدورة 1",
+    "مخرج تعليمي 2",
+    "مخرج تعليمي 3",
+    "مخرج تعليمي 4"
+  ],
+  "suggestedLectures": [
+    "عنوان المحاضرة 1 المقترحة",
+    "عنوان المحاضرة 2 المقترحة",
+    "عنوان المحاضرة 3 المقترحة",
+    "عنوان المحاضرة 4 المقترحة",
+    "عنوان المحاضرة 5 المقترحة"
+  ]
+}`;
+      } else if (mode === 'challenge60') {
+        prompt = `أنت مصمم تحديات تعليمية سريعة (تحدي الـ 60 ثانية) لمادة "${subject}" للمرحلة "${grade}" وفق المنهج العراقي.${imageDirective}
+قم بتوليد ${safeCount} أسئلة سريعة وذكية يمكن للطالب حل كل منها خلال 10-15 ثانية حول الموضوع التالي:
+${cleanTopic ? `العنوان: ${cleanTopic}` : 'العنوان: استخلصه من الصورة المرفقة'}
+${cleanContent ? `تفاصيل إضافية:\n${cleanContent}` : ''}
+
+أعد الإجابة بصيغة JSON صالحة تماماً وفق الهيكل التالي:
+{
+  "examTitle": "تحدي 60 ثانية: عنوان قصير حماسي",
+  "questions": [
+    {
+      "question": "سؤال قصير وسريع الفهم",
+      "options": ["خيار 1", "خيار 2", "خيار 3", "خيار 4"],
+      "correctIndex": 0,
+      "explanation": "توضيح سريع من سطر واحد",
+      "difficulty": "easy"
+    }
+  ]
+}
+تأكد أن كل سؤال يحتوي على 4 خيارات بالضبط وأن correctIndex بين 0 و 3.`;
+      }
+
+      const client = getGeminiClient();
+      const contentsPayload = validImagePart
+        ? { parts: [validImagePart, { text: prompt }] }
+        : prompt;
+
+      const response = await client.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: contentsPayload,
+        config: {
+          responseMimeType: 'application/json'
+        }
+      });
+
+      const rawText = (response.text || '').trim();
+      if (!rawText) {
+        return res.status(502).json({
+          success: false,
+          message: 'لم يرجع نموذج الذكاء الاصطناعي نتيجة، يرجى المحاولة مرة أخرى'
+        });
+      }
+
+      const cleanedJson = rawText
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
+
+      let parsed: any;
+      try {
+        parsed = JSON.parse(cleanedJson);
+      } catch (parseErr) {
+        console.error('[Academy AI Co-Pilot] JSON parse failed:', rawText.slice(0, 300));
+        return res.status(502).json({
+          success: false,
+          message: 'تعذر تنسيق مخرجات الذكاء الاصطناعي، يرجى إعادة المحاولة'
+        });
+      }
+
+      return res.json({
+        success: true,
+        mode,
+        result: parsed
+      });
+    } catch (error: any) {
+      console.error('[Academy AI Co-Pilot Error]:', error?.message || error);
+      const status = error?.status === 429 ? 429 : 500;
+      return res.status(status).json({
+        success: false,
+        message:
+          status === 429
+            ? 'تم تجاوز حد الطلبات المؤقت للذكاء الاصطناعي، يرجى الانتظار لحظات ثم المحاولة مجدداً'
+            : 'حدث خطأ أثناء الاتصال بخدمة الذكاء الاصطناعي، يرجى المحاولة مرة أخرى'
+      });
+    }
+  });
+
+  // --- Academy Code Bindings Directory (Developer / Admin Only) ---
+  app.get('/api/academy/code-bindings', requireRole(['admin', 'admin-boys', 'admin-girls', 'manager', 'developer']), async (_req, res) => {
+    try {
+      const docs = await db.select().from(firestore_docs).where(sql`path LIKE 'academy_code_bindings/%'`);
+      const bindings: Record<string, any> = {};
+      for (const doc of docs) {
+        const key = doc.path.replace('academy_code_bindings/', '');
+        if (key && doc.data) {
+          bindings[key] = doc.data;
+        }
+      }
+      res.json({ success: true, bindings });
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  });
+
+  // --- Academy Per-Course Student Code Redemption ---
+  app.post('/api/academy/redeem-course-code', async (req, res) => {
+    try {
+      const { code, courseId, studentId, studentName, studentGrade } = req.body || {};
+
+      const cleanCode = String(code || '').trim().toUpperCase();
+      if (!cleanCode || cleanCode.length < 4 || cleanCode.length > 64) {
+        return res.status(400).json({
+          success: false,
+          message: 'يرجى إدخال كود اشتراك صحيح'
+        });
+      }
+
+      if (cleanCode.startsWith('PROF-') || cleanCode.startsWith('TCH-')) {
+        return res.status(400).json({
+          success: false,
+          message: 'هذا الكود مخصص للأستاذ المحاضر، يرجى استخدام زر «دخول الأستاذ المحاضر».'
+        });
+      }
+
+      const cleanCourseId = String(courseId || '').trim();
+      const rawStudentId = String(studentId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+      const cleanStudentId = rawStudentId || `acad_stu_${Date.now()}`;
+      const cleanStudentName = String(studentName || 'طالب الأكاديمية').trim().slice(0, 120);
+      const cleanStudentGrade = String(studentGrade || '').trim().slice(0, 80);
+
+      // 1. Verify activation code exists in PostgreSQL
+      const rows = await db
+        .select()
+        .from(activation_codes)
+        .where(eq(activation_codes.code, cleanCode))
+        .limit(1);
+
+      if (rows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          message: 'كود الاشتراك غير صحيح أو غير موجود، يرجى التأكد من كتابة الحروف والأرقام بشكل صحيح.'
+        });
+      }
+
+      const codeRow = rows[0];
+      const rowRole = String((codeRow as any).role || 'student').toLowerCase();
+      if (rowRole === 'teacher' || rowRole === 'admin' || rowRole === 'developer') {
+        return res.status(400).json({
+          success: false,
+          message: 'هذا الكود غير مخصص لتفعيل دورات الطلاب.'
+        });
+      }
+
+      const rowSchool = String(codeRow.schoolId || '').toLowerCase();
+      const isAcademyCode =
+        rowSchool === 'general' ||
+        rowSchool === 'academy' ||
+        (rowSchool === 'school8' && cleanCode.startsWith('ACAD'));
+      if (!isAcademyCode) {
+        return res.status(403).json({
+          success: false,
+          message: 'هذا الكود تابع لمدرسة أخرى وليس لأكاديمية بيرق الرقمية.'
+        });
+      }
+
+      // 2. Check optional course binding stored at generation time
+      const bindingDocs = await db
+        .select()
+        .from(firestore_docs)
+        .where(eq(firestore_docs.path, `academy_code_bindings/${cleanCode}`))
+        .limit(1);
+      const binding = (bindingDocs[0]?.data as any) || null;
+
+      if (binding && binding.revoked) {
+        return res.status(403).json({
+          success: false,
+          message: 'تم إلغاء هذا الكود من قِبل الإدارة ولا يمكن استخدامه.'
+        });
+      }
+
+      if (
+        binding &&
+        binding.instructorId &&
+        binding.instructorId !== 'ALL' &&
+        cleanCourseId &&
+        binding.instructorId !== cleanCourseId
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: `هذا الكود مخصص لدورة «${binding.instructorName || 'أستاذ آخر'}» (${binding.subject || ''}) فقط، ولا يمكن استخدامه لفتح هذه الدورة.`
+        });
+      }
+
+      // 3. Enforce single-student usage with atomic update (allow idempotent re-activation by same student)
+      const alreadyOwnedBySameStudent = Boolean(codeRow.used && codeRow.usedBy && codeRow.usedBy === cleanStudentId);
+      if (codeRow.used && !alreadyOwnedBySameStudent) {
+        return res.status(409).json({
+          success: false,
+          message: 'عذراً، هذا الكود تم استخدامه مسبقاً من قبل طالب آخر.'
+        });
+      }
+
+      if (!alreadyOwnedBySameStudent) {
+        const updatedRows = await db
+          .update(activation_codes)
+          .set({ used: true, usedBy: cleanStudentId })
+          .where(and(eq(activation_codes.id, codeRow.id), eq(activation_codes.used, false)))
+          .returning();
+
+        if (updatedRows.length === 0) {
+          return res.status(409).json({
+            success: false,
+            message: 'عذراً، تم استخدام هذا الكود للتو.'
+          });
+        }
+      }
+
+      const redeemedAtIso = binding?.redeemedAt || new Date().toISOString();
+
+      // Determine unlocked course scope:
+      // - Bound to specific instructor -> unlocks that instructor's course/chapter/lecture
+      // - Bound to 'ALL' -> unlocks all academy courses
+      // - Unbound legacy code redeemed inside a specific course -> locks & unlocks that specific course
+      const unlockedCourseId =
+        binding?.instructorId === 'ALL'
+          ? 'ALL'
+          : binding?.instructorId || cleanCourseId || 'ALL';
+
+      const scopeType: 'course' | 'chapter' | 'lecture' =
+        unlockedCourseId === 'ALL'
+          ? 'course'
+          : binding?.scopeType === 'chapter' || binding?.scopeType === 'lecture'
+          ? binding.scopeType
+          : 'course';
+      const scopeId = scopeType === 'course' ? undefined : binding?.scopeId || undefined;
+      const scopeTitle =
+        binding?.scopeTitle ||
+        (unlockedCourseId === 'ALL'
+          ? 'الباقة الشاملة — جميع الدورات'
+          : scopeType === 'chapter'
+          ? 'فصل محدد'
+          : scopeType === 'lecture'
+          ? 'محاضرة محددة'
+          : 'الدورة الكاملة');
+
+      // Stamp immutable student redemption audit details on the binding document
+      const updatedBinding = {
+        ...(binding || {
+          code: cleanCode,
+          batchId: 'LEGACY',
+          instructorId: unlockedCourseId,
+          instructorName: '',
+          subject: '',
+          grade: cleanStudentGrade,
+          scopeType,
+          scopeId,
+          scopeTitle,
+          channel: 'bookstore',
+          bookstore: 'دفعة سابقة',
+          createdAt: codeRow.createdAt ? new Date(codeRow.createdAt).toISOString() : redeemedAtIso,
+        }),
+        redeemedAt: redeemedAtIso,
+        redeemedByStudentId: cleanStudentId,
+        redeemedByStudentName: cleanStudentName,
+        redeemedByStudentGrade: cleanStudentGrade,
+      };
+
+      await db.insert(firestore_docs).values({
+        path: `academy_code_bindings/${cleanCode}`,
+        data: updatedBinding,
+        updatedAt: new Date(),
+      }).onConflictDoUpdate({
+        target: firestore_docs.path,
+        set: { data: updatedBinding, updatedAt: new Date() },
+      });
+
+      const newGrant = {
+        courseId: unlockedCourseId,
+        scopeType,
+        scopeId,
+        scopeTitle,
+        code: cleanCode,
+        redeemedAt: redeemedAtIso,
+      };
+
+      // 4. Persist student's unlocked courses & hierarchical grants profile in PostgreSQL firestore_docs
+      const studentPath = `academy_students/${cleanStudentId}`;
+      const existingStudentDocs = await db
+        .select()
+        .from(firestore_docs)
+        .where(eq(firestore_docs.path, studentPath))
+        .limit(1);
+      const prevStudent = (existingStudentDocs[0]?.data as any) || {};
+      const prevUnlocked: string[] = Array.isArray(prevStudent.unlockedCourseIds)
+        ? prevStudent.unlockedCourseIds.map(String)
+        : [];
+      const nextUnlocked =
+        scopeType === 'course'
+          ? Array.from(new Set([...prevUnlocked, unlockedCourseId]))
+          : prevUnlocked;
+
+      const prevGrants: any[] = Array.isArray(prevStudent.unlockedGrants)
+        ? prevStudent.unlockedGrants
+        : [];
+      const grantKey = `${newGrant.courseId}:${newGrant.scopeType}:${newGrant.scopeId || ''}`;
+      const nextGrants = [
+        ...prevGrants.filter(
+          (g: any) => `${g.courseId}:${g.scopeType || 'course'}:${g.scopeId || ''}` !== grantKey
+        ),
+        newGrant,
+      ];
+
+      const codeMapKey =
+        scopeType === 'course'
+          ? unlockedCourseId
+          : `${unlockedCourseId}:${scopeType}:${scopeId || cleanCode}`;
+      const nextCodes: Record<string, string> = {
+        ...(prevStudent.unlockedCodes && typeof prevStudent.unlockedCodes === 'object' ? prevStudent.unlockedCodes : {}),
+        [codeMapKey]: cleanCode,
+      };
+
+      const updatedStudentProfile = {
+        id: cleanStudentId,
+        name: cleanStudentName || prevStudent.name || 'طالب الأكاديمية',
+        grade: cleanStudentGrade || prevStudent.grade || '',
+        unlockedCourseIds: nextUnlocked,
+        unlockedCodes: nextCodes,
+        unlockedGrants: nextGrants,
+        updatedAt: new Date().toISOString(),
+      };
+
+      await db.insert(firestore_docs).values({
+        path: studentPath,
+        data: updatedStudentProfile,
+        updatedAt: new Date(),
+      }).onConflictDoUpdate({
+        target: firestore_docs.path,
+        set: { data: updatedStudentProfile, updatedAt: new Date() },
+      });
+
+      return res.json({
+        success: true,
+        unlockedCourseId,
+        scopeType,
+        scopeId,
+        scopeTitle,
+        grant: newGrant,
+        isAllAccess: unlockedCourseId === 'ALL',
+        code: cleanCode,
+        binding: updatedBinding,
+        studentProfile: updatedStudentProfile,
+      });
+    } catch (error: any) {
+      console.error('[Academy Redeem Error]:', error?.message || error);
+      return res.status(500).json({
+        success: false,
+        message: 'حدث خطأ أثناء التحقق من الكود، يرجى المحاولة مرة أخرى.'
+      });
+    }
+  });
+
+  // --- Academy Instructor Live Transparency Audit Ledger ---
+  app.get('/api/academy/instructor-audit/:instructorId', async (req: any, res) => {
+    try {
+      const targetInstructorId = String(req.params.instructorId || '').trim();
+      if (!targetInstructorId) {
+        return res.status(400).json({ success: false, message: 'معرّف الأستاذ مطلوب' });
+      }
+
+      // Access check: Developer/Admin/Manager OR Instructor possessing their verified Master Code
+      const headerRole = String(req.headers['x-user-role'] || '').toLowerCase().trim();
+      const currentRole = String(req.user?.role || headerRole || '').toLowerCase().trim();
+      const isPrivileged =
+        Boolean(req.user?.isDeveloper) ||
+        ['developer', 'admin', 'admin-boys', 'admin-girls', 'manager'].includes(currentRole);
+
+      if (!isPrivileged) {
+        const suppliedCode = String(
+          req.query.instructorCode || req.headers['x-instructor-code'] || ''
+        )
+          .trim()
+          .toUpperCase();
+
+        if (!suppliedCode) {
+          return res.status(403).json({ success: false, message: 'يرجى تسجيل الدخول بكود الأستاذ المعتمد لعرض سجل الشفافية' });
+        }
+
+        const matchedTeachers = await db
+          .select()
+          .from(teachers)
+          .where(eq(teachers.id, targetInstructorId))
+          .limit(1);
+        const teacherRow = matchedTeachers[0];
+        const dbCode = String(teacherRow?.code || '').trim().toUpperCase();
+        if (!teacherRow || !dbCode || dbCode !== suppliedCode) {
+          return res.status(403).json({ success: false, message: 'كود الأستاذ غير مطابق لهذا السجل' });
+        }
+      }
+
+      const [bindingDocs, activeCodesRows] = await Promise.all([
+        db.select().from(firestore_docs).where(sql`path LIKE 'academy_code_bindings/%'`),
+        db.select().from(activation_codes).where(or(eq(activation_codes.schoolId, 'general'), eq(activation_codes.schoolId, 'school8'))),
+      ]);
+
+      const activeCodeMap = new Map<string, any>();
+      for (const row of activeCodesRows) {
+        activeCodeMap.set(String(row.code || '').toUpperCase(), row);
+      }
+
+      const maskCode = (code: string): string => {
+        const parts = String(code || '').split('-');
+        if (parts.length >= 3) {
+          return `${parts[0]}-****-${parts[parts.length - 1]}`;
+        }
+        if (code.length <= 4) return code;
+        return `****-${code.slice(-4)}`;
+      };
+
+      const summary = {
+        totalGenerated: 0,
+        totalRedeemed: 0,
+        totalAvailable: 0,
+        totalRevoked: 0,
+        bookstoreGenerated: 0,
+        bookstoreRedeemed: 0,
+        onlineGenerated: 0,
+        onlineRedeemed: 0,
+        grantGenerated: 0,
+        grantRedeemed: 0,
+        allPassRedeemed: 0,
+      };
+
+      const batchMap = new Map<string, any>();
+      const studentsList: any[] = [];
+      const revokedCodes: any[] = [];
+
+      for (const doc of bindingDocs) {
+        const b = (doc.data as any) || {};
+        const codeStr = String(b.code || doc.path.replace('academy_code_bindings/', '')).toUpperCase();
+        if (!codeStr) continue;
+
+        const isDirect = b.instructorId === targetInstructorId;
+        const isAllPass = b.instructorId === 'ALL';
+        if (!isDirect && !isAllPass) continue;
+
+        const pgRow = activeCodeMap.get(codeStr);
+        const isRedeemed = Boolean(pgRow?.used || b.redeemedAt);
+        const isRevoked = Boolean(b.revoked) || (!pgRow && !isRedeemed);
+
+        // For ALL-pass codes, include only redeemed ones transparently as shared pass students
+        if (isAllPass) {
+          if (isRedeemed) {
+            summary.allPassRedeemed += 1;
+            studentsList.push({
+              code: codeStr,
+              maskedCode: maskCode(codeStr),
+              batchId: b.batchId || 'ALL-PASS',
+              studentId: b.redeemedByStudentId || pgRow?.usedBy || '',
+              studentName: b.redeemedByStudentName || 'مشترك الباقة الشاملة',
+              studentGrade: b.redeemedByStudentGrade || b.grade || '',
+              scopeType: 'course',
+              scopeTitle: 'الباقة الشاملة — جميع الدورات',
+              channel: (b.channel as any) || 'bookstore',
+              bookstore: b.bookstore || 'الباقة الشاملة',
+              cardPriceIqd: b.cardPriceIqd,
+              redeemedAt: b.redeemedAt || (pgRow?.createdAt ? new Date(pgRow.createdAt).toISOString() : b.createdAt || ''),
+              isAllPass: true,
+            });
+          }
+          continue;
+        }
+
+        // Direct codes generated specifically for this instructor
+        const channel: 'bookstore' | 'online_whatsapp' | 'grant' =
+          b.channel === 'online_whatsapp' || b.channel === 'grant' ? b.channel : 'bookstore';
+        const scopeType: 'course' | 'chapter' | 'lecture' =
+          b.scopeType === 'chapter' || b.scopeType === 'lecture' ? b.scopeType : 'course';
+        const scopeTitle =
+          b.scopeTitle ||
+          (scopeType === 'chapter'
+            ? 'فصل محدد'
+            : scopeType === 'lecture'
+            ? 'محاضرة محددة'
+            : 'الدورة الكاملة');
+        const bookstoreName =
+          b.bookstore ||
+          (channel === 'online_whatsapp'
+            ? 'مبيعات أونلاين (واتساب)'
+            : channel === 'grant'
+            ? 'منحة / كود مجاني'
+            : 'مكتبة معتمدة');
+        const createdIso = b.createdAt || (pgRow?.createdAt ? new Date(pgRow.createdAt).toISOString() : '');
+        const fallbackBatchKey = `LEGACY-${(createdIso || '').slice(0, 10)}-${bookstoreName}`;
+        const batchId = b.batchId || fallbackBatchKey;
+
+        summary.totalGenerated += 1;
+        if (channel === 'online_whatsapp') summary.onlineGenerated += 1;
+        else if (channel === 'grant') summary.grantGenerated += 1;
+        else summary.bookstoreGenerated += 1;
+
+        if (isRedeemed) {
+          summary.totalRedeemed += 1;
+          if (channel === 'online_whatsapp') summary.onlineRedeemed += 1;
+          else if (channel === 'grant') summary.grantRedeemed += 1;
+          else summary.bookstoreRedeemed += 1;
+
+          studentsList.push({
+            code: codeStr,
+            maskedCode: maskCode(codeStr),
+            batchId,
+            studentId: b.redeemedByStudentId || pgRow?.usedBy || '',
+            studentName: b.redeemedByStudentName || pgRow?.usedBy || 'طالب مشترك',
+            studentGrade: b.redeemedByStudentGrade || b.grade || '',
+            scopeType,
+            scopeTitle,
+            channel,
+            bookstore: bookstoreName,
+            cardPriceIqd: b.cardPriceIqd,
+            redeemedAt: b.redeemedAt || createdIso,
+            isAllPass: false,
+          });
+        } else if (isRevoked) {
+          summary.totalRevoked += 1;
+          revokedCodes.push({
+            maskedCode: maskCode(codeStr),
+            batchId,
+            scopeTitle,
+            channel,
+            bookstore: bookstoreName,
+            revokedAt: b.revokedAt || createdIso,
+          });
+        } else {
+          summary.totalAvailable += 1;
+        }
+
+        if (!batchMap.has(batchId)) {
+          batchMap.set(batchId, {
+            batchId,
+            instructorId: targetInstructorId,
+            instructorName: b.instructorName || '',
+            scopeType,
+            scopeId: b.scopeId,
+            scopeTitle,
+            channel,
+            bookstore: bookstoreName,
+            cardPriceIqd: b.cardPriceIqd,
+            totalCount: 0,
+            redeemedCount: 0,
+            availableCount: 0,
+            revokedCount: 0,
+            createdAt: createdIso,
+          });
+        }
+        const batchEntry = batchMap.get(batchId)!;
+        batchEntry.totalCount += 1;
+        if (isRedeemed) batchEntry.redeemedCount += 1;
+        else if (isRevoked) batchEntry.revokedCount += 1;
+        else batchEntry.availableCount += 1;
+      }
+
+      const batches = Array.from(batchMap.values()).sort((a, b) =>
+        String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+      );
+      studentsList.sort((a, b) =>
+        String(b.redeemedAt || '').localeCompare(String(a.redeemedAt || ''))
+      );
+      revokedCodes.sort((a, b) =>
+        String(b.revokedAt || '').localeCompare(String(a.revokedAt || ''))
+      );
+
+      return res.json({
+        success: true,
+        instructorId: targetInstructorId,
+        summary,
+        batches,
+        students: studentsList,
+        revokedCodes,
+      });
+    } catch (error: any) {
+      console.error('[Academy Instructor Audit Error]:', error?.message || error);
+      return res.status(500).json({
+        success: false,
+        message: 'تعذر تحميل سجل الشفافية للأستاذ'
+      });
+    }
+  });
 
   // --- Dedicated Live Sessions Endpoints ---
   app.get(['/api/live-sessions', '/api/live_sessions'], async (req, res) => {

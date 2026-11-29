@@ -12,6 +12,7 @@ import { useRemoteConfig } from '../../services/remoteConfig';
 import { SeasonalThemeBanner } from "../SeasonalThemeBanner";
 import { TeacherAIAssistant } from "../TeacherAIAssistant";
 import { copyToClipboard } from "../../utils/clipboard";
+import { isGradeLocked, isPrivilegedCommunityRole } from "../../utils/gradeLockMatcher";
 import { AIEnhancedRadar } from "../AIEnhancedRadar";
 import { AIQuestionAssistantModal } from "../AIQuestionAssistantModal";
 import { AIPaperExtractorModal } from "../AIPaperExtractorModal";
@@ -332,7 +333,7 @@ export const StudentFeedTab: React.FC = () => {
               </div>
 
               {/* منطقة كتابة منشور جديد */}
-              {(!isTeacher && userProfile?.role !== 'admin' && userProfile?.role !== 'manager' && userProfile?.role !== 'super_admin' && (platformLocks.communityLockAll || platformLocks.communityLockGrades.includes(userProfile?.grade || ''))) ? (
+              {(!isPrivilegedCommunityRole(isTeacher, userProfile?.role) && (platformLocks.communityLockAll || isGradeLocked([userProfile?.grade, grade], platformLocks.communityLockGrades))) ? (
                  <div className="bg-[#101935]/80 backdrop-blur-xl rounded-none md:rounded-2xl p-6 border-y md:border border-red-500/10 text-center shadow-xl -mx-0 md:mx-0">
                     <Lock className="text-red-400 mx-auto mb-3" size={24} />
                     <h4 className="text-white font-bold text-sm">النشر مقفل حالياً</h4>
@@ -346,7 +347,7 @@ export const StudentFeedTab: React.FC = () => {
                   <div
                     onClick={() => {
                       if (userProfile?.canPost === false) {
-                        alert("تم تقييد صلاحية النشر لديك من قبل الإدارة.");
+                        showToast("تم تقييد صلاحية النشر لديك من قبل الإدارة.", "error");
                         return;
                       }
                       setIsPosting(true);

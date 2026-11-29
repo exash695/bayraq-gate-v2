@@ -22,6 +22,7 @@ import { useRemoteConfig } from '../services/remoteConfig';
 import { SeasonalThemeBanner } from "./SeasonalThemeBanner";
 import { TeacherAIAssistant } from "./TeacherAIAssistant";
 import { copyToClipboard } from "../utils/clipboard";
+import { isGradeLocked, isPrivilegedCommunityRole } from "../utils/gradeLockMatcher";
 import { useSecuritySettings, securityService } from '../services/securityService';
 
 import { AIEnhancedRadar } from "./AIEnhancedRadar";
@@ -178,7 +179,6 @@ import { TeacherQuestionBank } from "./TeacherQuestionBank";
 import { TeacherAttendanceTab } from "./TeacherAttendanceTab";
 import DevDashboard from "./DevDashboard";
 import { AnnouncementsCenterTab } from "./SchoolPlatform/AnnouncementsCenterTab";
-import { LivingBookStudio } from "./LivingBook3D/LivingBookStudio";
 import { AdminSectionErrorBoundary } from "./AdminSectionErrorBoundary";
 
 import { VerticalScrollPicker } from "./SchoolPlatform/VerticalScrollPicker";
@@ -280,6 +280,35 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
     });
     return () => unsub();
   }, [resolvedSchoolId]);
+
+  const isPrivilegedPoster = useMemo(
+    () => isPrivilegedCommunityRole(isTeacher, userProfile?.role),
+    [isTeacher, userProfile?.role],
+  );
+
+  const isCommunityPostLockedForMe = useMemo(() => {
+    if (userProfile?.canPost === false) return true;
+    if (isPrivilegedPoster) return false;
+    if (platformLocks.communityLockAll) return true;
+    return isGradeLocked(
+      [userProfile?.grade, grade, gradeName],
+      platformLocks.communityLockGrades,
+    );
+  }, [
+    userProfile?.canPost,
+    userProfile?.grade,
+    grade,
+    gradeName,
+    isPrivilegedPoster,
+    platformLocks.communityLockAll,
+    platformLocks.communityLockGrades,
+  ]);
+
+  const isStoriesLockedForMe = useMemo(() => {
+    if (userProfile?.canPost === false) return true;
+    if (isPrivilegedPoster) return false;
+    return Boolean(platformLocks.storiesLock);
+  }, [userProfile?.canPost, isPrivilegedPoster, platformLocks.storiesLock]);
 
   const isMountedRef = useRef(true);
   useEffect(() => {
@@ -813,7 +842,6 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
 
   const rawTabs = [
     { id: "feed", name: "الساحة", icon: LayoutGrid },
-    { id: "living_book", name: "الكتاب الحي 🌌", icon: Sparkles },
     ...(isTeacher || userProfile?.role === "admin"
       ? [
           { id: "attendance", name: "رصد الحضور", icon: UserCheck, cap: "enter_attendance" },
@@ -4609,8 +4637,13 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
 
   const handleAddStoryClick = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (!isTeacher && userProfile?.role !== 'admin' && userProfile?.role !== 'manager' && userProfile?.role !== 'super_admin' && platformLocks.storiesLock) {
-      showToast("النشر في ستوريات التميز مقفل حالياً من قبل الإدارة.", "error");
+    if (isStoriesLockedForMe) {
+      showToast(
+        userProfile?.canPost === false
+          ? "تم تقييد صلاحية النشر لديك من قبل الإدارة."
+          : "النشر في ستوريات التميز مقفل حالياً من قبل الإدارة.",
+        "error",
+      );
       return;
     }
     setIsCreateStoryMenuOpen(true);
@@ -4734,6 +4767,17 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
       newStoryMediaFiles.length === 0
     )
       return;
+    if (isStoriesLockedForMe) {
+      showToast(
+        userProfile?.canPost === false
+          ? "تم تقييد صلاحية النشر لديك من قبل الإدارة."
+          : "النشر في حالات التميز مقفل حالياً من قبل الإدارة.",
+        "error",
+      );
+      setIsStoryModalOpen(false);
+      setIsCreateStoryMenuOpen(false);
+      return;
+    }
     try {
       await addDoc(collection(db, "community_stories"), {
         userId: getCurrentUserId(),
@@ -4744,8 +4788,13 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
         mediaType: newStoryMediaType || "image",
         postMediaGroup: newStoryMediaFiles || [],
         timestamp: serverTimestamp(),
-        schoolId: schoolId,
-        grade: grade,
+        schoolId: resolvedSchoolId,
+        grade: grade || userProfile?.grade || null,
+        type: isTeacher
+          ? "teacher"
+          : userProfile?.role === "admin"
+            ? "admin"
+            : "student",
         musicTrack: newStoryMusic,
         fontStyle: newStoryFont,
         bgGradient: newStoryBgGradient,
@@ -5133,8 +5182,10 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
 
   const executeDeletePost = async () => {
     if (!deletingPostId) return;
+    const targetId = deletingPostId;
     try {
-      await deleteDoc(doc(db, "community_posts", deletingPostId));
+      await deleteDoc(doc(db, "community_posts", targetId));
+      setPosts((prev) => prev.filter((p) => p.id !== targetId));
       showToast("تم حذف المنشور بنجاح! 🗑️", "success");
       setDeletingPostId(null);
     } catch (err) {
@@ -5621,6 +5672,17 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
     if (!sharingPost || !auth.currentUser) return;
 
     if (option === "feed") {
+      if (isCommunityPostLockedForMe) {
+        showToast(
+          userProfile?.canPost === false
+            ? "تم تقييد صلاحية النشر لديك من قبل الإدارة."
+            : "النشر في الساحة مقفل حالياً من قبل الإدارة.",
+          "error",
+        );
+        setSharingPost(null);
+        setShareText("");
+        return;
+      }
       try {
         const commentPrefix = shareText.trim() ? `${shareText.trim()}\n\n` : "";
         await addDoc(collection(db, "community_posts"), {
@@ -5630,9 +5692,9 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
           mediaUrl: sharingPost.mediaUrl || null,
           content: `${commentPrefix}🔄 تمت إعادة مشاركة منشور لـ (${sharingPost.userName}):\n\n${sharingPost.content}`,
           timestamp: serverTimestamp(),
-          schoolId: schoolId,
+          schoolId: resolvedSchoolId,
           schoolName: schoolName,
-          grade: grade || "سادس علمي",
+          grade: grade || userProfile?.grade || "سادس علمي",
           targetSection: isTeacher && selectedTeacherClass && selectedTeacherClass !== "ALL" ? selectedTeacherClass : null,
           targetSections: isTeacher && selectedTeacherClass && selectedTeacherClass !== "ALL" ? [selectedTeacherClass] : [],
           type: isTeacher
@@ -5660,11 +5722,22 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
             `قام بإعادة مشاركة منشورك في الساحة`,
           );
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error("Error sharing to feed:", err);
-        showToast("فشل مشاركة المنشور", "error");
+        showToast(err?.message || "النشر في الساحة مقفل حالياً أو تعذرت المشاركة", "error");
       }
     } else if (option === "story") {
+      if (isStoriesLockedForMe) {
+        showToast(
+          userProfile?.canPost === false
+            ? "تم تقييد صلاحية النشر لديك من قبل الإدارة."
+            : "النشر في حالات التميز مقفل حالياً من قبل الإدارة.",
+          "error",
+        );
+        setSharingPost(null);
+        setShareText("");
+        return;
+      }
       try {
         const commentPrefix = shareText.trim() ? `${shareText.trim()}\n\n` : "";
         await addDoc(collection(db, "community_stories"), {
@@ -5674,8 +5747,13 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
           postContent: `${commentPrefix}${sharingPost.content}`,
           postMedia: sharingPost.mediaUrl || null,
           timestamp: serverTimestamp(),
-          schoolId: schoolId,
-          grade: grade,
+          schoolId: resolvedSchoolId,
+          grade: grade || userProfile?.grade || null,
+          type: isTeacher
+            ? "teacher"
+            : userProfile?.role === "admin"
+              ? "admin"
+              : "student",
         });
         await updateDoc(doc(db, "community_posts", sharingPost.id), {
           shares: increment(1),
@@ -5696,9 +5774,9 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
             `قام بإضافة منشورك إلى حالات التميز الخاصة به`,
           );
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error("Error sharing to story:", err);
-        showToast("فشل النشر في حالات التميز", "error");
+        showToast(err?.message || "فشل النشر في حالات التميز", "error");
       }
     } else if (option === "system") {
       if (typeof navigator !== "undefined" && navigator.share) {
@@ -5732,11 +5810,23 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (isCommunityPostLockedForMe && isPosting) {
+      setIsPosting(false);
+    }
+  }, [isCommunityPostLockedForMe, isPosting]);
+
   const handlePost = async () => {
     if ((!newPostContent.trim() && !newPostMedia) || !auth.currentUser) return;
 
-    if (userProfile && userProfile?.canPost === false) {
-      alert("تم تقييد صلاحية النشر لديك من قبل الإدارة.");
+    if (isCommunityPostLockedForMe) {
+      showToast(
+        userProfile?.canPost === false
+          ? "تم تقييد صلاحية النشر لديك من قبل الإدارة."
+          : "النشر في الساحة مقفل حالياً من قبل الإدارة.",
+        "error",
+      );
+      setIsPosting(false);
       return;
     }
 
@@ -5749,9 +5839,9 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
         mediaUrl: newPostMedia,
         content: newPostContent,
         timestamp: serverTimestamp(),
-        schoolId: schoolId,
+        schoolId: resolvedSchoolId,
         schoolName: schoolName,
-        grade: grade || "سادس علمي",
+        grade: grade || userProfile?.grade || "سادس علمي",
         targetSection: isTeacher && !isPostToAll ? selectedTeacherClass : null,
         targetSections: isTeacher && !isPostToAll ? [selectedTeacherClass] : [],
         type: isTeacher
@@ -5771,9 +5861,9 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
         mediaUrl: newPostMedia || null,
         content: newPostContent,
         timestamp: new Date(),
-        schoolId: schoolId,
+        schoolId: resolvedSchoolId,
         schoolName: schoolName,
-        grade: grade || "سادس علمي",
+        grade: grade || userProfile?.grade || "سادس علمي",
         targetSection: isTeacher && !isPostToAll ? selectedTeacherClass : null,
         targetSections: isTeacher && !isPostToAll ? [selectedTeacherClass] : [],
         type: isTeacher
@@ -5819,8 +5909,9 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
       setNewPostContent("");
       setNewPostMedia(null);
       setIsPosting(false);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error posting:", error);
+      showToast(error?.message || "تعذر نشر المنشور حالياً", "error");
     }
   };
 
@@ -7143,7 +7234,6 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
         schedule: "الجدول المدرسي",
         excellence: "لوحة التميز والفرسان",
         ai_assistant: "مساعد الذكاء الاصطناعي",
-        living_book: "الكتاب الحي التفاعلي 🌌",
       };
       const currentTabName = tabNamesMap[activeTab] || "هذا القسم";
 
@@ -7510,22 +7600,6 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
       
       case "dev_dashboard":
         return <DevDashboard schoolId={resolvedSchoolId} userProfile={userProfile} showToast={showToast} />;
-
-      case "living_book":
-        return (
-          <div className="flex-1 flex flex-col h-full overflow-y-auto no-scrollbar p-1 sm:p-2">
-            <LivingBookStudio
-              academyPages={academyPages}
-              userProfile={userProfile}
-              isTeacher={isTeacher}
-              teacherData={currentTeacherData || teacherData}
-              assignedSections={teacherAssignedSections}
-              selectedClass={selectedTeacherClass}
-              schoolId={resolvedSchoolId}
-            />
-          </div>
-        );
-      
 
       case "schedule":
         return (
@@ -8859,21 +8933,31 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
             <div className="p-6 space-y-3">
               <button
                 onClick={() => handleShareOption("feed")}
-                className="w-full py-4 px-5 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white font-black text-sm flex items-center justify-between transition-all group active:scale-[0.98] cursor-pointer"
+                disabled={isCommunityPostLockedForMe}
+                className={`w-full py-4 px-5 rounded-2xl font-black text-sm flex items-center justify-between transition-all group ${
+                  isCommunityPostLockedForMe
+                    ? "bg-white/5 text-white/35 border border-red-500/20 cursor-not-allowed"
+                    : "bg-blue-600 hover:bg-blue-500 text-white active:scale-[0.98] cursor-pointer"
+                }`}
               >
-                <span>🚀 مشاركة كمنشور في الساحة</span>
+                <span>{isCommunityPostLockedForMe ? "🔒 النشر في الساحة مقفل حالياً" : "🚀 مشاركة كمنشور في الساحة"}</span>
                 <span className="text-xs text-blue-200/60 font-medium group-hover:translate-x-1 transition-transform">
-                  تكرار النشر ←
+                  {isCommunityPostLockedForMe ? "مقفول" : "تكرار النشر ←"}
                 </span>
               </button>
 
               <button
                 onClick={() => handleShareOption("story")}
-                className="w-full py-4 px-5 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 hover:opacity-90 text-white font-black text-sm flex items-center justify-between transition-all group active:scale-[0.98] cursor-pointer"
+                disabled={isStoriesLockedForMe}
+                className={`w-full py-4 px-5 rounded-2xl font-black text-sm flex items-center justify-between transition-all group ${
+                  isStoriesLockedForMe
+                    ? "bg-white/5 text-white/35 border border-red-500/20 cursor-not-allowed"
+                    : "bg-gradient-to-r from-amber-500 to-amber-600 hover:opacity-90 text-white active:scale-[0.98] cursor-pointer"
+                }`}
               >
-                <span>🌟 مشاركة كحالة (Story)</span>
+                <span>{isStoriesLockedForMe ? "🔒 نشر الحالات مقفل حالياً" : "🌟 مشاركة كحالة (Story)"}</span>
                 <span className="text-xs text-amber-100/60 font-medium group-hover:translate-x-1 transition-transform">
-                  تظهر لزملائك ←
+                  {isStoriesLockedForMe ? "مقفول" : "تظهر لزملائك ←"}
                 </span>
               </button>
 

@@ -594,7 +594,7 @@ export const SchoolSelection: React.FC<SchoolSelectionProps> = ({
       setBlockedSchoolNotice({
         name: school.name,
         type: 'coming_soon',
-        message: 'أكاديمية بيرق الرقمية - قريباً | يجري حالياً تجهيز المنصة الإلكترونية لنخبة الأساتذة والدورات التفاعلية المباشرة.'
+        message: 'أكاديمية بيرق الرقمية مقفلة حالياً وتحت التجهيز، سيتم فتحها وإطلاق الدورات الرقمية قريباً بإذن الله.'
       });
       return;
     }
@@ -901,7 +901,7 @@ export const SchoolSelection: React.FC<SchoolSelectionProps> = ({
                   />
 
                   {/* Left Side: School Cover Image */}
-                  <div className={`absolute top-0 bottom-0 left-0 w-[38%] sm:w-[42%] md:w-[45%] overflow-hidden pointer-events-none flex items-center justify-center ${isSuspended ? 'grayscale-[50%] opacity-60' : ''}`}>
+                  <div className={`absolute top-0 bottom-0 left-0 w-[38%] sm:w-[42%] md:w-[45%] overflow-hidden pointer-events-none flex items-center justify-center ${isSuspended ? 'grayscale-[50%] opacity-60' : isAcademy ? 'grayscale-[35%] opacity-75' : ''}`}>
                     <SchoolCardCoverImage
                       schoolId={school.id}
                       imageUrl={coverUrl}
@@ -921,7 +921,7 @@ export const SchoolSelection: React.FC<SchoolSelectionProps> = ({
                           schoolId={school.id}
                           schoolName={school.name}
                           customLogoUrl={school.schoolLogoUrl}
-                          themeColor={isSuspended ? '#f43f5e' : theme.accentColor}
+                          themeColor={isSuspended ? '#f43f5e' : isAcademy ? '#f59e0b' : theme.accentColor}
                         />
                       </div>
 
@@ -938,8 +938,8 @@ export const SchoolSelection: React.FC<SchoolSelectionProps> = ({
 
                         {!isSuspended && isAcademy && (
                           <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[9px] sm:text-[10px] font-black w-fit">
-                            <Sparkles size={10} className="text-amber-400 shrink-0 animate-pulse" />
-                            <span className="whitespace-nowrap">قريباً • إطلاق مرتقب</span>
+                            <Lock size={10} className="text-amber-400 shrink-0" />
+                            <span className="whitespace-nowrap">مقفلة حالياً • قريباً</span>
                           </div>
                         )}
 
@@ -981,8 +981,8 @@ export const SchoolSelection: React.FC<SchoolSelectionProps> = ({
                           className="h-6 sm:h-6.5 px-3.5 rounded-full bg-amber-500/20 hover:bg-amber-500/30 active:scale-95 border border-amber-500/40 text-amber-300 font-black text-[10px] sm:text-xs flex items-center gap-1.5 backdrop-blur-md transition-all shadow-sm group/btn"
                           id={`btn-enter-school-${school.id}`}
                         >
-                          <Clock size={11} className="text-amber-400 animate-pulse" />
-                          <span>قريباً</span>
+                          <Lock size={11} className="text-amber-400" />
+                          <span>مقفلة • قريباً</span>
                         </button>
                       ) : (
                         <button
@@ -1167,12 +1167,12 @@ export const SchoolSelection: React.FC<SchoolSelectionProps> = ({
                 <h3 className="text-base font-black text-white">
                   {blockedSchoolNotice.name}
                 </h3>
-                <div className="inline-block px-3 py-1 rounded-full text-xs font-bold border ${
+                <div className={`inline-block px-3 py-1 rounded-full text-xs font-bold border ${
                   blockedSchoolNotice.type === 'suspended'
                     ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
                     : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-                }">
-                  {blockedSchoolNotice.type === 'suspended' ? '🚫 معطلة أو مجمدة من قبل المطور' : '✨ قريباً • إطلاق مرتقب'}
+                }`}>
+                  {blockedSchoolNotice.type === 'suspended' ? '🚫 معطلة أو مجمدة من قبل المطور' : '🔒 مقفلة مؤقتاً • قريباً'}
                 </div>
               </div>
 

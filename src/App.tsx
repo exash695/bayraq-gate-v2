@@ -184,6 +184,7 @@ const StudentLounge = lazyWithRetry(() => import("./components/StudentLounge"), 
 const SchoolContent = lazyWithRetry(() => import("./components/SchoolContent"), "SchoolContent");
 const SchoolAccessGate = lazyWithRetry(() => import("./components/SchoolAccessGate"), "SchoolAccessGate");
 const BayraqAcademyHub = lazyWithRetry(() => import("./components/BayraqAcademyHub"), "BayraqAcademyHub");
+const AcademyInstructorDashboard = lazyWithRetry(() => import("./components/academy/AcademyInstructorDashboard"), "AcademyInstructorDashboard");
 const ParentPortal = lazyWithRetry(() => import("./components/ParentPortal"), "ParentPortal");
 const AdminDashboard = lazyWithRetry(() => import("./components/AdminDashboard"), "AdminDashboard");
 const AdminHomeDashboard = lazyWithRetry(() => import("./components/AdminHomeDashboard"), "AdminHomeDashboard");
@@ -2709,8 +2710,7 @@ export default function App() {
 
         if (!isSchoolVerified) {
           const isAcademy =
-            (selectedSchoolId === "general" || selectedSchoolId === "academy") &&
-            !verifiedStudentInfo?.code;
+            selectedSchoolId === "general" || selectedSchoolId === "academy";
 
           const handleAccessVerify = async (code: string, isParent: boolean) => {
             setIsVerifying(true);
@@ -3050,16 +3050,31 @@ export default function App() {
 
           if (isAcademy) {
             return (
-              <BayraqAcademyHub
-                key={selectedSchoolId || "academy"}
-                onVerify={handleAccessVerify}
-                onBack={() => {
-                  setActiveSection("mayadeen");
-                  setSelectedSchoolId(null);
-                  safeStorage.removeItem("s6_selectedSchoolId");
-                }}
-                isVerifying={isVerifying}
-              />
+              <div className="fixed inset-0 bg-[#050A18] flex flex-col items-center justify-center p-6 text-center z-[110]" dir="rtl">
+                <div className="max-w-sm w-full bg-[#0f1424] border border-amber-500/35 rounded-3xl p-8 flex flex-col items-center gap-4 shadow-[0_0_50px_rgba(245,158,11,0.2)]">
+                  <div className="w-20 h-20 bg-amber-500/15 border border-amber-500/30 rounded-full flex items-center justify-center text-amber-400 shadow-[0_0_30px_rgba(245,158,11,0.25)]">
+                    <LockIcon size={36} />
+                  </div>
+                  <h2 className="text-2xl font-black text-white">أكاديمية بيرق الرقمية</h2>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-black">
+                    🔒 مقفلة حالياً • قريباً
+                  </span>
+                  <p className="text-white/70 text-sm leading-relaxed">
+                    أكاديمية بيرق الرقمية مقفلة حالياً وتحت التجهيز، سيتم فتحها وإطلاق الدورات الرقمية قريباً بإذن الله.
+                  </p>
+                  <button
+                    onClick={() => {
+                      setActiveSection("mayadeen");
+                      setSelectedSchoolId(null);
+                      safeStorage.removeItem("s6_selectedSchoolId");
+                      safeStorage.removeItem("s6_preferred_school");
+                    }}
+                    className="mt-2 w-full py-3.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black rounded-xl font-black transition-all active:scale-95"
+                  >
+                    العودة إلى الميادين
+                  </button>
+                </div>
+              </div>
             );
           }
 
@@ -3172,6 +3187,55 @@ export default function App() {
                   className="mt-6 w-full py-3 bg-white/5 hover:bg-white/10 rounded-xl text-center text-white/50 text-sm transition-colors"
                 >
                   رجوع
+                </button>
+              </div>
+            </div>
+          );
+        }
+
+        const isAcademyInstructor =
+          portalType === "teacher" &&
+          (selectedSchoolId === "general" ||
+            selectedSchoolId === "academy" ||
+            loggedInTeacher?.schoolId === "general" ||
+            loggedInTeacher?.schoolId === "academy" ||
+            String(loggedInTeacher?.id || "").startsWith("tch_acad_") ||
+            String(loggedInTeacher?.code || "").toUpperCase().startsWith("PROF-"));
+
+        const isAcademyStudent =
+          portalType === "student" &&
+          (selectedSchoolId === "general" ||
+            selectedSchoolId === "academy" ||
+            verifiedStudentInfo?.schoolId === "general" ||
+            verifiedStudentInfo?.schoolId === "academy" ||
+            String(verifiedStudentInfo?.code || "").toUpperCase().startsWith("ACAD-"));
+
+        if (isAcademyInstructor || isAcademyStudent) {
+          return (
+            <div className="fixed inset-0 bg-[#050A18] flex flex-col items-center justify-center p-6 text-center z-[110]" dir="rtl">
+              <div className="max-w-sm w-full bg-[#0f1424] border border-amber-500/35 rounded-3xl p-8 flex flex-col items-center gap-4 shadow-[0_0_50px_rgba(245,158,11,0.2)]">
+                <div className="w-20 h-20 bg-amber-500/15 border border-amber-500/30 rounded-full flex items-center justify-center text-amber-400 shadow-[0_0_30px_rgba(245,158,11,0.25)]">
+                  <LockIcon size={36} />
+                </div>
+                <h2 className="text-2xl font-black text-white">أكاديمية بيرق الرقمية</h2>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-black">
+                  🔒 مقفلة حالياً • قريباً
+                </span>
+                <p className="text-white/70 text-sm leading-relaxed">
+                  تم إغلاق أكاديمية بيرق الرقمية مؤقتاً لأغراض التجهيز. يرجى العودة إلى الميادين.
+                </p>
+                <button
+                  onClick={() => {
+                    setIsSchoolVerified(false);
+                    setSelectedSchoolId(null);
+                    safeStorage.setItem("s6_isSchoolVerified", "false");
+                    safeStorage.removeItem("s6_selectedSchoolId");
+                    safeStorage.removeItem("s6_preferred_school");
+                    setActiveSection("mayadeen");
+                  }}
+                  className="mt-2 w-full py-3.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black rounded-xl font-black transition-all active:scale-95"
+                >
+                  العودة إلى الميادين
                 </button>
               </div>
             </div>
@@ -3670,30 +3734,6 @@ export default function App() {
                       </span>
                       <span className="block text-[10px] font-medium text-white/50 mt-0.5">
                         تحويل الكتب والملازم ذكياً
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* 2.5 الكتاب الحي 🌌 */}
-                  <div
-                    onClick={() => navigateToTeacherPlatform("living_book")}
-                    className="bg-[#0A0F1D] border border-cyan-500/30 hover:border-cyan-500/60 rounded-[1.5rem] p-4 flex flex-col justify-between relative overflow-hidden group transition-all cursor-pointer shadow-sm hover:shadow-[0_4px_25px_rgba(0,240,255,0.25)] active:scale-95 min-h-[110px]"
-                  >
-                    <div className="absolute left-0 top-0 w-24 h-full bg-gradient-to-r from-cyan-500/15 to-transparent pointer-events-none" />
-                    <div className="flex items-center justify-between w-full mb-2">
-                      <span className="text-[10px] font-bold text-cyan-300 bg-cyan-500/15 px-2 py-0.5 rounded-full border border-cyan-500/30">
-                        هولوجرام 3D
-                      </span>
-                      <div className="w-10 h-10 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-transform">
-                        <Sparkles size={20} className="text-cyan-400 animate-pulse" />
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <span className="block text-sm font-black text-white group-hover:text-cyan-300 transition-colors">
-                        الكتاب الحي 🌌
-                      </span>
-                      <span className="block text-[10px] font-medium text-white/50 mt-0.5">
-                        استكشاف تفاعلي ثلاثي الأبعاد لأي مادة
                       </span>
                     </div>
                   </div>
