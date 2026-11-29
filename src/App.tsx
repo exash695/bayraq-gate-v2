@@ -4492,7 +4492,7 @@ export default function App() {
                     setChatSelectedUser(null);
                   }}
                   userProfile={userProfile}
-                  schoolId={selectedSchoolId || "school_baghdad"}
+                  schoolId={selectedSchoolId || userProfile?.schoolId || "school1"}
                   grade={userProfile?.grade || "sixth"}
                   isTeacher={false}
                   initialSelectedUser={chatSelectedUser}

@@ -3015,6 +3015,254 @@ async function startServer() {
     }
   };
 
+  const checkLoungeMessageAllowed = async (params: {
+    roomId?: string | null;
+    realSchoolId?: string | null;
+    userId?: string | null;
+    senderCode?: string | null;
+    userRole?: string | null;
+    recipientId?: string | null;
+    recipientRole?: string | null;
+  }): Promise<{ allowed: boolean; status?: number; message?: string }> => {
+    try {
+      const rawUserId = String(params.userId || '').trim();
+      const rawSenderCode = String(params.senderCode || '').trim();
+      const rawRealSchoolId = String(params.realSchoolId || '').trim();
+      const rawRoomId = String(params.roomId || '').trim();
+      const rawRecipientId = String(params.recipientId || '').trim();
+      const isGeneral = !rawRecipientId || rawRecipientId === 'all';
+      const claimedRole = String(params.userRole || 'student').trim().toLowerCase();
+
+      // 1. Authoritative Sender Lookup
+      let matchedStudent: any = null;
+      let matchedTeacher: any = null;
+      let matchedUser: any = null;
+
+      const senderLookupConditions: any[] = [];
+      if (rawUserId && rawUserId !== 'anonymous' && rawUserId !== 'guest') {
+        senderLookupConditions.push(eq(students.id, rawUserId), eq(students.code, rawUserId));
+        if (rawRealSchoolId) {
+          senderLookupConditions.push(eq(students.id, `${rawRealSchoolId}_${rawUserId}`));
+        }
+      }
+      if (rawSenderCode) {
+        senderLookupConditions.push(eq(students.id, rawSenderCode), eq(students.code, rawSenderCode));
+        if (rawRealSchoolId) {
+          senderLookupConditions.push(eq(students.id, `${rawRealSchoolId}_${rawSenderCode}`));
+        }
+      }
+
+      if (senderLookupConditions.length > 0) {
+        const sRows = await db.select().from(students).where(or(...senderLookupConditions)).limit(1);
+        matchedStudent = sRows[0] || null;
+      }
+
+      if (!matchedStudent && (rawUserId || rawSenderCode)) {
+        const tConds: any[] = [];
+        if (rawUserId && rawUserId !== 'anonymous' && rawUserId !== 'guest') {
+          tConds.push(eq(teachers.id, rawUserId), eq(teachers.code, rawUserId));
+        }
+        if (rawSenderCode) {
+          tConds.push(eq(teachers.id, rawSenderCode), eq(teachers.code, rawSenderCode));
+        }
+        if (tConds.length > 0) {
+          const tRows = await db.select().from(teachers).where(or(...tConds)).limit(1);
+          matchedTeacher = tRows[0] || null;
+        }
+      }
+
+      if (!matchedStudent && !matchedTeacher && rawUserId && rawUserId !== 'anonymous' && rawUserId !== 'guest') {
+        const uRows = await db.select().from(users).where(eq(users.id, rawUserId)).limit(1);
+        matchedUser = uRows[0] || null;
+      }
+
+      // Enforce individual ban / canPost restrictions
+      if (matchedStudent && (matchedStudent.isBanned || matchedStudent.canPost === false)) {
+        return {
+          allowed: false,
+          status: 403,
+          message: 'تم تقييد صلاحية المراسلة لديك من قِبل إدارة المدرسة.',
+        };
+      }
+      if (matchedTeacher && (matchedTeacher.isBanned || matchedTeacher.canPost === false)) {
+        return {
+          allowed: false,
+          status: 403,
+          message: 'تم تقييد صلاحية المراسلة لديك من قِبل الإدارة.',
+        };
+      }
+      if (matchedUser && (matchedUser.isBanned || matchedUser.canPost === false)) {
+        return {
+          allowed: false,
+          status: 403,
+          message: 'تم تقييد صلاحية المراسلة لديك من قِبل الإدارة.',
+        };
+      }
+
+      // Resolve authoritative sender role (students cannot spoof teacher/admin)
+      let senderRole = 'student';
+      if (matchedStudent) {
+        senderRole = 'student';
+      } else if (matchedTeacher) {
+        senderRole = 'teacher';
+      } else if (matchedUser) {
+        senderRole = String(matchedUser.role || claimedRole).trim().toLowerCase();
+      } else if (['teacher', 'parent', 'admin', 'manager', 'super_admin', 'developer', 'cadre', 'staff'].includes(claimedRole)) {
+        senderRole = claimedRole === 'cadre' ? 'teacher' : claimedRole;
+      }
+
+      const isAdminSender = ['admin', 'manager', 'super_admin', 'developer'].includes(senderRole);
+      if (isAdminSender) {
+        return { allowed: true };
+      }
+
+      const isTeacherSender = senderRole === 'teacher' || senderRole === 'staff';
+      const isParentSender = senderRole === 'parent';
+      const isStudentSender = !isTeacherSender && !isParentSender;
+
+      // 2. Authoritative Recipient Lookup (for 1-on-1 private chat)
+      let recipientRole = String(params.recipientRole || '').trim().toLowerCase();
+      let recipientSchoolId: string | null = null;
+      if (!isGeneral && rawRecipientId) {
+        const rTeacher = await db
+          .select()
+          .from(teachers)
+          .where(or(eq(teachers.id, rawRecipientId), eq(teachers.code, rawRecipientId)))
+          .limit(1);
+        if (rTeacher[0]) {
+          recipientRole = 'teacher';
+          recipientSchoolId = rTeacher[0].schoolId || null;
+        } else {
+          const rStudentConds: any[] = [eq(students.id, rawRecipientId), eq(students.code, rawRecipientId)];
+          if (rawRealSchoolId) {
+            rStudentConds.push(eq(students.id, `${rawRealSchoolId}_${rawRecipientId}`));
+          }
+          const rStudent = await db.select().from(students).where(or(...rStudentConds)).limit(1);
+          if (rStudent[0]) {
+            recipientRole = 'student';
+            recipientSchoolId = rStudent[0].schoolId || null;
+          } else {
+            const rUser = await db.select().from(users).where(eq(users.id, rawRecipientId)).limit(1);
+            if (rUser[0]) {
+              recipientRole = String(rUser[0].role || recipientRole || 'student').trim().toLowerCase();
+              recipientSchoolId = rUser[0].schoolId || null;
+            }
+          }
+        }
+      }
+      if (recipientRole === 'cadre') recipientRole = 'teacher';
+      if (!recipientRole && !isGeneral) recipientRole = 'student';
+
+      const isTeacherRecipient = recipientRole === 'teacher' || recipientRole === 'staff';
+      const isAdminRecipient = ['admin', 'manager', 'super_admin', 'developer'].includes(recipientRole);
+      const isParentRecipient = recipientRole === 'parent';
+      const isStudentRecipient = !isTeacherRecipient && !isAdminRecipient && !isParentRecipient;
+
+      // 3. Resolve School IDs to verify locks against
+      const schoolIdsToCheck = Array.from(
+        new Set(
+          [
+            matchedStudent?.schoolId,
+            matchedTeacher?.schoolId,
+            matchedUser?.schoolId,
+            recipientSchoolId,
+            rawRealSchoolId || null,
+            isGeneral && rawRoomId ? rawRoomId : null,
+          ].filter((id): id is string => Boolean(id && id !== 'all' && id !== 'global')),
+        ),
+      );
+      if (schoolIdsToCheck.length === 0) {
+        schoolIdsToCheck.push('school1');
+      }
+
+      for (const sid of schoolIdsToCheck) {
+        const config = await getSchoolConfigWithDefaults(sid);
+        if (!config) continue;
+
+        // A. Parent-Teacher Chat Lock (both directions)
+        if (config.parentTeacherChatLock === true && !isGeneral) {
+          if (isParentSender && isTeacherRecipient) {
+            return {
+              allowed: false,
+              status: 403,
+              message: 'مراسلة أولياء الأمور للأساتذة مقفلة حالياً بتوجيه من الإدارة.',
+            };
+          }
+          if (isTeacherSender && isParentRecipient) {
+            return {
+              allowed: false,
+              status: 403,
+              message: 'مراسلة الأساتذة لأولياء الأمور مقفلة حالياً بتوجيه من الإدارة.',
+            };
+          }
+        }
+
+        // B. Lounge Lock (all vs students_only)
+        if (config.loungeLock === true) {
+          const mode = (config.loungeLockMode || 'all') as 'all' | 'students_only';
+
+          if (isGeneral) {
+            if (mode === 'all') {
+              return {
+                allowed: false,
+                status: 403,
+                message: 'المجلس (الدردشة العامة) مغلق حالياً بالكامل من قِبل الإدارة.',
+              };
+            }
+            // mode === 'students_only': students (and parents) cannot message in general lounge
+            if (!isTeacherSender) {
+              return {
+                allowed: false,
+                status: 403,
+                message: 'غرفة المجلس العامة مقفلة حالياً. يُسمح لك بمراسلة الأساتذة فقط.',
+              };
+            }
+          } else {
+            // Direct 1-on-1 message
+            if (isStudentSender) {
+              if (mode === 'all') {
+                return {
+                  allowed: false,
+                  status: 403,
+                  message: 'المجلس مقفل كلياً حالياً من قِبل الإدارة.',
+                };
+              }
+              // mode === 'students_only': student may ONLY message teachers or admins
+              if (!isTeacherRecipient && !isAdminRecipient) {
+                return {
+                  allowed: false,
+                  status: 403,
+                  message: 'المحادثة بين الطلاب مقفلة حالياً. يُسمح لك بمراسلة الأساتذة فقط.',
+                };
+              }
+            } else if (isTeacherSender && isStudentRecipient && mode === 'all') {
+              return {
+                allowed: false,
+                status: 403,
+                message: 'المجلس مقفل كلياً حالياً من قِبل الإدارة.',
+              };
+            } else if (isParentSender && isStudentRecipient && mode === 'all') {
+              return {
+                allowed: false,
+                status: 403,
+                message: 'المجلس مقفل كلياً حالياً من قِبل الإدارة.',
+              };
+            }
+          }
+        }
+      }
+
+      return { allowed: true };
+    } catch (loungeLockErr) {
+      console.error('[LoungeLockCheck] Error verifying lounge lock:', loungeLockErr);
+      return {
+        allowed: false,
+        status: 503,
+        message: 'تعذر التحقق من صلاحيات المجلس حالياً، يرجى المحاولة مجدداً.',
+      };
+    }
+  };
+
   const updateStudentsFinanceOnConfigChange = async (schoolId: string, config: any) => {
     try {
       console.log(`[Finance] School config changed for ${schoolId}. Triggering student finance update...`);
@@ -8417,7 +8665,21 @@ async function startServer() {
   // إضافة تصويت جديد
   app.post('/api/council-polls', async (req, res) => {
     try {
-      const data = req.body;
+      const data = req.body || {};
+      const lockCheck = await checkLoungeMessageAllowed({
+        roomId: data.schoolId,
+        realSchoolId: data.schoolId,
+        userId: data.userId || data.createdBy,
+        userRole: data.userRole || data.role || 'student',
+        recipientId: 'all',
+      });
+      if (!lockCheck.allowed) {
+        return res.status(lockCheck.status || 403).json({
+          success: false,
+          locked: true,
+          message: lockCheck.message || 'المجلس مقفل حالياً من قِبل الإدارة.',
+        });
+      }
       const id = `poll_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
       await db.insert(council_polls).values({
         id,
@@ -12405,7 +12667,24 @@ app.delete('/api/system_errors/:id', async (req, res) => {
 
   app.post('/api/lounge-messages', async (req, res) => {
     try {
-      const msg = req.body;
+      const msg = req.body || {};
+      const lockCheck = await checkLoungeMessageAllowed({
+        roomId: msg.schoolId,
+        realSchoolId: msg.realSchoolId,
+        userId: msg.userId,
+        senderCode: msg.senderCode || msg.studentCode,
+        userRole: msg.userRole,
+        recipientId: msg.recipientId,
+        recipientRole: msg.recipientRole,
+      });
+      if (!lockCheck.allowed) {
+        return res.status(lockCheck.status || 403).json({
+          success: false,
+          locked: true,
+          message: lockCheck.message || 'المجلس مقفل حالياً من قِبل الإدارة.',
+        });
+      }
+
       const uuidv4 = crypto.randomUUID.bind(crypto);
       const newMsg = {
         id: uuidv4(),
@@ -12434,7 +12713,7 @@ app.delete('/api/system_errors/:id', async (req, res) => {
             schoolId: msg.realSchoolId || msg.schoolId || 'global',
             recipientId: newMsg.recipientId,
             title: `💬 رسالة جديدة من ${newMsg.userName}`,
-            body: newMsg.text === 'بصمة صوتية' ? 'أرسل لك بصمة صوتية 🎙️' : (newMsg.text.length > 50 ? newMsg.text.substring(0, 50) + '...' : newMsg.text),
+            body: newMsg.text === 'بصمة صوتية' ? 'أرسل لك بصمة صوتية 🎙️' : ((newMsg.text || '').length > 50 ? newMsg.text.substring(0, 50) + '...' : (newMsg.text || '')),
             type: 'lounge_message',
             data: { 
               roomId: newMsg.schoolId, 
@@ -12455,6 +12734,18 @@ app.delete('/api/system_errors/:id', async (req, res) => {
       res.json({ success: true, message: newMsg });
     } catch (error: any) {
       console.error('Error sending msg', error);
+      res.status(500).json({ success: false, message: error.message });
+    }
+  });
+
+  app.delete('/api/lounge-messages/:id', async (req, res) => {
+    try {
+      const { id } = req.params;
+      await db.delete(lounge_messages).where(eq(lounge_messages.id, id));
+      realtimeServerInstance?.broadcastManual('lounge_messages', id, 'DELETE', { id });
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error('Error deleting lounge message', error);
       res.status(500).json({ success: false, message: error.message });
     }
   });

@@ -79,6 +79,8 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
   const scrollRef = useRef<HTMLDivElement>(null);
   const currentUserUid = auth.currentUser?.uid;
 
+  const effectiveSchoolId = schoolId || userProfile?.schoolId || teacherData?.schoolId || 'school1';
+
   // Real-time Council and Parent-Teacher Chat Locks State
   const [activeLocks, setActiveLocks] = useState({
     isLocked: !!isLocked,
@@ -87,16 +89,19 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
   });
 
   useEffect(() => {
-    setActiveLocks({
-      isLocked: !!isLocked,
-      loungeLockMode: (loungeLockMode || 'all') as 'all' | 'students_only',
-      parentTeacherChatLock: !!parentTeacherChatLock,
-    });
+    if (isLocked === undefined && loungeLockMode === undefined && parentTeacherChatLock === undefined) {
+      return;
+    }
+    setActiveLocks((prev) => ({
+      isLocked: isLocked !== undefined ? !!isLocked : prev.isLocked,
+      loungeLockMode: (loungeLockMode || prev.loungeLockMode || 'all') as 'all' | 'students_only',
+      parentTeacherChatLock: parentTeacherChatLock !== undefined ? !!parentTeacherChatLock : prev.parentTeacherChatLock,
+    }));
   }, [isLocked, loungeLockMode, parentTeacherChatLock]);
 
   useEffect(() => {
-    if (!schoolId) return;
-    const unsub = academicService.subscribeToSchoolSettings(schoolId, (data) => {
+    if (!effectiveSchoolId) return;
+    const unsub = academicService.subscribeToSchoolSettings(effectiveSchoolId, (data) => {
       if (data) {
         setActiveLocks({
           isLocked: !!data.loungeLock,
@@ -106,15 +111,24 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
       }
     });
     return () => unsub();
-  }, [schoolId]);
+  }, [effectiveSchoolId]);
 
   // Comprehensive lock evaluation
   const checkChatLockStatus = (): { isBlocked: boolean; reason: string } => {
+    // Individual posting/ban restriction applies regardless of general lock
+    if (userProfile?.isBanned === true || userProfile?.canPost === false) {
+      return {
+        isBlocked: true,
+        reason: 'تم تقييد صلاحية المراسلة لديك من قِبل إدارة المدرسة.'
+      };
+    }
+
     // Admins, managers, super admins always retain communication sovereignty
     const isAdminUser = 
       userProfile?.role === 'admin' || 
       userProfile?.role === 'manager' || 
       userProfile?.role === 'super_admin' || 
+      userProfile?.role === 'developer' ||
       userProfile?.isAdmin === true;
     if (isAdminUser) {
       return { isBlocked: false, reason: '' };
@@ -195,12 +209,20 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
         }
       }
 
-      // For General Chat when mode is 'all'
-      if (isGeneralChat && activeLocks.loungeLockMode === 'all' && !isAdminUser) {
-        return {
-          isBlocked: true,
-          reason: 'المجلس (الدردشة العامة) مغلق حالياً بالكامل من قبل الإدارة.'
-        };
+      // For General Chat when lounge is locked (all blocks teachers too; students_only blocks parents too)
+      if (isGeneralChat && !isAdminUser) {
+        if (activeLocks.loungeLockMode === 'all') {
+          return {
+            isBlocked: true,
+            reason: 'المجلس (الدردشة العامة) مغلق حالياً بالكامل من قبل الإدارة.'
+          };
+        }
+        if (isParent) {
+          return {
+            isBlocked: true,
+            reason: 'غرفة المجلس العامة مقفلة حالياً من قبل الإدارة.'
+          };
+        }
       }
     }
 
@@ -923,22 +945,33 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
       const currentPhoto = isTeacher ? teacherData?.photoURL : userProfile?.photoURL;
       const currentRole = isTeacher ? 'teacher' : (isParent ? 'parent' : (userProfile?.role === 'admin' ? 'admin' : 'student'));
       
-      await fetch('/api/lounge-messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      const senderCode = userProfile?.studentCode || userProfile?.code || teacherData?.code || null;
+      const recipientRole = isGeneralChat
+        ? 'all'
+        : (selectedChatUser?.role || (selectedChatUser?.isTeacher ? 'teacher' : (selectedChatUser?.isParent ? 'parent' : 'student')));
+
+      const res = await fetch('/api/lounge-messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
         text: 'بصمة صوتية',
         userId: auth.currentUser.uid,
+        senderCode,
         userName: currentName || 'مستخدم',
         userPhoto: currentPhoto || null,
         userRole: currentRole,
         schoolId: currentChatRoomId,
-        realSchoolId: schoolId,
+        realSchoolId: effectiveSchoolId,
         recipientId: isGeneralChat ? 'all' : selectedChatUser?.id,
+        recipientRole,
         imageUrl: fileUrl, 
         read: false,
         grade: grade || 'all',
       }) });
-    } catch (err) {
+      const resData = await res.json().catch(() => null);
+      if (!res.ok || resData?.success === false) {
+        throw new Error(resData?.message || 'المجلس مقفل حالياً ولا يمكن إرسال الرسائل.');
+      }
+    } catch (err: any) {
       console.error("Upload error", err);
-      setUploadError("فشل إرسال البصمة الصوتية. يرجى المحاولة مرة أخرى.");
+      setUploadError(err?.message || "فشل إرسال البصمة الصوتية. يرجى المحاولة مرة أخرى.");
       setTimeout(() => setUploadError(null), 5000);
     } finally {
       setIsUploading(false);
@@ -1026,41 +1059,64 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
         else if (fileKind === 'audio') typeText = 'مقطع صوتي';
         else typeText = 'ملف';
 
-        await fetch('/api/lounge-messages', {
+        const senderCode = userProfile?.studentCode || userProfile?.code || teacherData?.code || null;
+        const recipientRole = isGeneralChat
+          ? 'all'
+          : (selectedChatUser?.role || (selectedChatUser?.isTeacher ? 'teacher' : (selectedChatUser?.isParent ? 'parent' : 'student')));
+
+        const postRes = await fetch('/api/lounge-messages', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             text: msgText || typeText,
             userId: auth.currentUser.uid,
+            senderCode,
             userName: currentName || 'مستخدم',
             userPhoto: currentPhoto || null,
             userRole: currentRole,
             schoolId: currentChatRoomId,
-            realSchoolId: schoolId,
+            realSchoolId: effectiveSchoolId,
             recipientId: isGeneralChat ? 'all' : selectedChatUser?.id,
+            recipientRole,
             imageUrl: fileUrl,
             read: false,
             grade: grade || 'all',
           })
         });
+        const postData = await postRes.json().catch(() => null);
+        if (!postRes.ok || postData?.success === false) {
+          throw new Error(postData?.message || 'المجلس مقفل حالياً ولا يمكن إرسال الرسائل.');
+        }
       } else {
+        const senderCode = userProfile?.studentCode || userProfile?.code || teacherData?.code || null;
+        const recipientRole = isGeneralChat
+          ? 'all'
+          : (selectedChatUser?.role || (selectedChatUser?.isTeacher ? 'teacher' : (selectedChatUser?.isParent ? 'parent' : 'student')));
+
         setNewMessage(''); // optimistic clear
-        await fetch('/api/lounge-messages', {
+        const postRes = await fetch('/api/lounge-messages', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             text: msgText,
             userId: auth.currentUser.uid,
+            senderCode,
             userName: currentName || 'مستخدم',
             userPhoto: currentPhoto || null,
             userRole: currentRole,
             schoolId: currentChatRoomId,
-            realSchoolId: schoolId,
+            realSchoolId: effectiveSchoolId,
             recipientId: isGeneralChat ? 'all' : selectedChatUser?.id,
+            recipientRole,
             read: false,
             grade: grade || 'all',
           })
         });
+        const postData = await postRes.json().catch(() => null);
+        if (!postRes.ok || postData?.success === false) {
+          setNewMessage(msgText);
+          throw new Error(postData?.message || 'المجلس مقفل حالياً ولا يمكن إرسال الرسائل.');
+        }
       }
     } catch (err: any) {
       console.error("Error sending message", err);
@@ -1071,6 +1127,19 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
+
+  // Auto-cancel active recording or pending attachment if admin engages a lock mid-session
+  useEffect(() => {
+    const lockStatus = checkChatLockStatus();
+    if (lockStatus.isBlocked) {
+      if (isRecording) {
+        cancelRecording();
+      }
+      if (pendingFile) {
+        cancelPendingFile();
+      }
+    }
+  }, [activeLocks.isLocked, activeLocks.loungeLockMode, activeLocks.parentTeacherChatLock, selectedChatUser, isGeneralChat]);
 
   return (
     <motion.div 
@@ -1794,7 +1863,7 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
                             );
                         })}
                         
-                        {(isLocked && !isTeacher && userProfile?.role !== 'admin' && userProfile?.role !== 'manager' && userProfile?.role !== 'super_admin') && (
+                        {(checkChatLockStatus().isBlocked) && (
                             <motion.div 
                                 initial={{ opacity: 0, y: 10 }}
                                 animate={{ opacity: 1, y: 0 }}
@@ -1802,7 +1871,7 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
                             >
                                 <div className="bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-bold px-4 py-2 rounded-full flex items-center gap-2">
                                     <Lock size={14} />
-                                    <span>تم إغلاق المجلس من قبل الإدارة</span>
+                                    <span>{checkChatLockStatus().reason || 'تم إغلاق المجلس من قبل الإدارة'}</span>
                                 </div>
                             </motion.div>
                         )}
