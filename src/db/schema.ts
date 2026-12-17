@@ -275,6 +275,7 @@ export const school_announcements = pgTable("school_announcements", {
   subject: varchar("subject", { length: 100 }),
   targetLocation: varchar("target_location", { length: 50 }).default('both'), // ticker, post, both
   audioUrl: text("audio_url"),
+  imageUrl: text("image_url"),
   targetRoles: jsonb("target_roles").default([]),
   expiryDate: timestamp("expiry_date"),
   timestampMs: bigint("timestamp_ms", { mode: 'number' }),

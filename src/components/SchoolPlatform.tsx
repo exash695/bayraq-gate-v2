@@ -159,7 +159,7 @@ import {
 } from "lucide-react";
 import { SchoolContent } from "./SchoolContent";
 import { BroadcastTicker } from "./BroadcastTicker";
-import { extractGradeBase, extractSectionLetter, matchesBroadcastAudience, isSchoolMatch } from "../utils/gradeMatcher";
+import { extractGradeBase, extractSectionLetter, matchesBroadcastAudience, isSchoolMatch, isStrictSchoolMatch, isSingleGradeMatch, isGeneralTarget, normalizeArabicGrade } from "../utils/gradeMatcher";
 import { broadcastService } from "../services/broadcastService";
 import { StudentLounge } from "./StudentLounge";
 import { StudentSupportForm } from "./StudentSupportForm";
@@ -1059,27 +1059,41 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
   const [studentLocalCamActive, setStudentLocalCamActive] = useState(false);
 
   const [currentTeacherData, setCurrentTeacherData] = useState<any>(() => {
-    if (teacherData) return teacherData;
+    if (!isTeacher) return null;
+    if (teacherData && (!resolvedSchoolId || !teacherData.schoolId || isStrictSchoolMatch(teacherData.schoolId, resolvedSchoolId))) {
+      return teacherData;
+    }
     try {
       const stored = safeStorage.getItem("s6_cached_teacher_data");
-      if (stored) return JSON.parse(stored);
-      const authUserRaw = safeStorage.getItem("bayraq_custom_auth_user") || localStorage.getItem("bayraq_custom_auth_user");
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed && (!resolvedSchoolId || !parsed.schoolId || isStrictSchoolMatch(parsed.schoolId, resolvedSchoolId))) {
+          return parsed;
+        }
+      }
+      const authUserRaw = safeStorage.getItem("bayraq_custom_auth_user") || localStorage.getItem("bairaq_cached_auth_user");
       if (authUserRaw) {
         const u = JSON.parse(authUserRaw);
-        if (u && (u.role === "teacher" || u.role === "TEACHER")) return u;
+        if (u && (u.role === "teacher" || u.role === "TEACHER") && (!resolvedSchoolId || !u.schoolId || isStrictSchoolMatch(u.schoolId, resolvedSchoolId))) {
+          return u;
+        }
       }
     } catch {}
     return null;
   });
 
   useEffect(() => {
-    if (teacherData) {
+    if (!isTeacher) {
+      setCurrentTeacherData(null);
+      return;
+    }
+    if (teacherData && (!resolvedSchoolId || !teacherData.schoolId || isStrictSchoolMatch(teacherData.schoolId, resolvedSchoolId))) {
       setCurrentTeacherData(teacherData);
       try {
         safeStorage.setItem("s6_cached_teacher_data", JSON.stringify(teacherData));
       } catch {}
     }
-  }, [teacherData]);
+  }, [teacherData, isTeacher, resolvedSchoolId]);
 
   // Modal and state for linking an additional class code for multi-section teachers
   const [showLinkCodeModal, setShowLinkCodeModal] = useState(false);
@@ -1215,13 +1229,14 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
         if (targetId || targetCode || targetName) {
           const fresh = teachersList.find((t) => {
             if (!t) return false;
+            if (resolvedSchoolId && t.schoolId && !isStrictSchoolMatch(t.schoolId, resolvedSchoolId)) return false;
             if (targetId && t.id === targetId) return true;
             if (targetCode && String(t.code || '').trim().toUpperCase() === targetCode) return true;
             if (targetCode && t.classCodes) {
               const codes = typeof t.classCodes === 'object' ? Object.values(t.classCodes) : [];
               if (codes.some((c: any) => String(c).trim().toUpperCase() === targetCode)) return true;
             }
-            if (targetName && t.name && (t.name.trim() === targetName || targetName.includes(t.name.trim()))) return true;
+            if (targetName && t.name && t.name.trim() === targetName) return true;
             return false;
           });
           if (fresh) {
@@ -1448,6 +1463,7 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
   }, [isTeacher, currentTeacherData, teacherData, academicLists, topStudents]);
 
   const [selectedTeacherClass, setSelectedTeacherClass] = useState<string>("");
+  const [selectedPostSections, setSelectedPostSections] = useState<string[]>([]);
 
   // Helper to resolve exact students belonging to a section or across all assigned sections
   const getSectionStudents = useCallback((sectionName: string) => {
@@ -1596,6 +1612,31 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
       }
     }
   }, [teacherAssignedSections, isTeacher, selectedTeacherClass]);
+
+  // Synchronize selectedPostSections (teacher multi-section post targets) with assigned sections
+  useEffect(() => {
+    if (!isTeacher) return;
+    const assignedNames = teacherAssignedSections.map((s) => s.name).filter(Boolean);
+    if (assignedNames.length === 0) {
+      setSelectedPostSections([]);
+      return;
+    }
+    setSelectedPostSections((prev) => {
+      const valid = prev.filter((name) => assignedNames.includes(name));
+      if (valid.length > 0) return valid;
+      if (selectedTeacherClass && selectedTeacherClass !== "ALL" && assignedNames.includes(selectedTeacherClass)) {
+        return [selectedTeacherClass];
+      }
+      return [assignedNames[0]];
+    });
+  }, [isTeacher, teacherAssignedSections]);
+
+  useEffect(() => {
+    if (!isTeacher || !selectedTeacherClass || selectedTeacherClass === "ALL" || selectedTeacherClass === "كافة الشُعب") return;
+    if (teacherAssignedSections.some((s) => s.name === selectedTeacherClass)) {
+      setSelectedPostSections([selectedTeacherClass]);
+    }
+  }, [isTeacher, selectedTeacherClass, teacherAssignedSections]);
   const [activeLiveMaterialIndex, setActiveLiveMaterialIndex] = useState<number | null>(null);
   const [activeLiveTeacherName, setActiveLiveTeacherName] = useState<string | null>(null);
   const [liveSeconds, setLiveSeconds] = useState(0);
@@ -3790,39 +3831,75 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
 
   useEffect(() => {
     if (!auth.currentUser || !schoolId || !grade) return;
+    const viewerSectionTarget = !isTeacher && userProfile?.role !== "admin"
+      ? (resolvedStudentSection || (userProfile as any)?.section || (userProfile as any)?.studentSection || userProfile?.class || userProfile?.className || grade)
+      : (selectedTeacherClass && selectedTeacherClass !== "ALL" && selectedTeacherClass !== "كافة الشُعب" ? selectedTeacherClass : grade);
+
     const fetchMates = async () => {
       try {
+        const targetLetter = extractSectionLetter(viewerSectionTarget);
+        const targetBase = extractGradeBase(viewerSectionTarget) || extractGradeBase(grade) || grade;
+        const matesNames: { name: string }[] = [];
+
+        // Prioritize exact matching academic list for the section
+        const matchedList = (academicLists || []).find((l: any) =>
+          !isArchivedList(l?.name) &&
+          normalizeArabicText(l?.name || "") === normalizeArabicText(viewerSectionTarget || "")
+        );
+        if (matchedList && Array.isArray(matchedList.students)) {
+          matchedList.students.forEach((s: any) => {
+            if (s?.name && String(s.name).trim()) {
+              matesNames.push({ name: String(s.name).trim() });
+            }
+          });
+        }
+
         const q = query(
           collection(db, "activation_codes"),
           where("schoolId", "==", schoolId),
-          where("grade", "==", grade),
         );
         const snap = await getDocs(q);
-        const mates = snap.docs
-          .filter((doc) => doc.data().role !== "parent")
-          .map((doc) => {
-            const d = doc.data();
-            return { name: d.name || d.studentName || d.fullName || "" };
-          })
-          .filter((m) => m.name.trim() !== "");
+        snap.docs.forEach((docSnap) => {
+          const d = docSnap.data();
+          if (d.role === "parent" || d.role === "teacher" || d.role === "admin") return;
+          const studentRawSection = d.section || d.studentSection || d.class || d.className || d.grade || "";
+          const studentLetter = extractSectionLetter(studentRawSection) || extractSectionLetter(d.grade || "");
+          const studentBase = extractGradeBase(d.grade || studentRawSection) || d.grade || "";
+          if (targetBase && studentBase && !isSingleGradeMatch(studentBase, targetBase)) return;
+          if (targetLetter && studentLetter && targetLetter !== studentLetter) return;
+          if (targetLetter && !studentLetter && matesNames.length > 0) return;
+          const name = (d.name || d.studentName || d.fullName || "").trim();
+          if (name) matesNames.push({ name });
+        });
 
         let teacherNames: { name: string }[] = [];
         try {
           const tq = query(
             collection(db, "teachers"),
             where("schoolId", "==", schoolId),
-            where("classes", "array-contains", grade),
           );
           const tsnap = await getDocs(tq);
           teacherNames = tsnap.docs
-            .map((doc) => ({ name: doc.data().name || "" }))
+            .filter((docSnap) => {
+              const td = docSnap.data();
+              const cls = Array.isArray(td.classes) ? td.classes : [];
+              if (cls.length === 0) return false;
+              return cls.some((c: string) => {
+                const cLetter = extractSectionLetter(c);
+                const cBase = extractGradeBase(c) || c;
+                if (targetBase && !isSingleGradeMatch(targetBase, cBase)) return false;
+                if (targetLetter && cLetter && targetLetter !== cLetter) return false;
+                return true;
+              });
+            })
+            .map((docSnap) => ({ name: docSnap.data().name || "" }))
             .filter((m) => m.name.trim() !== "");
         } catch (err) {
           console.warn("Could not fetch teachers for tags", err);
         }
 
         const adminName = { name: "الإدارة" };
-        const allNames = [...mates, ...teacherNames, adminName];
+        const allNames = [...matesNames, ...teacherNames, adminName];
 
         const unique = Array.from(new Set(allNames.map((m) => m.name))).map(
           (name) => ({ name }),
@@ -3833,7 +3910,7 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
       }
     };
     fetchMates();
-  }, [schoolId, grade]);
+  }, [schoolId, grade, resolvedStudentSection, selectedTeacherClass, isTeacher, userProfile, academicLists]);
   const handleTextareaChange = (
     e: React.ChangeEvent<HTMLTextAreaElement>,
     setter: (v: string) => void,
@@ -4283,7 +4360,197 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
     auth.currentUser?.uid,
   ]);
 
-  const [posts, setPosts] = useState<Post[]>([]);
+  const [rawPosts, setRawPosts] = useState<Post[]>([]);
+  const setPosts = setRawPosts;
+
+  const resolvedViewerStudentSection = useMemo(() => {
+    if (isTeacher || userProfile?.role === "admin") return "";
+    return (
+      resolvedStudentSection ||
+      (userProfile as any)?.section ||
+      (userProfile as any)?.studentSection ||
+      (userProfile as any)?.group ||
+      (userProfile as any)?.className ||
+      (userProfile as any)?.class ||
+      (grade && extractSectionLetter(grade) ? grade : "") ||
+      (userProfile?.grade && extractSectionLetter(userProfile.grade) ? userProfile.grade : "") ||
+      grade ||
+      userProfile?.grade ||
+      ""
+    );
+  }, [isTeacher, userProfile, resolvedStudentSection, grade]);
+
+  const posts = useMemo(() => {
+    const currentSchool = resolvedSchoolId || schoolId;
+    const viewerId = getCurrentUserId();
+    const isRealAdminViewer = userProfile?.role === "admin" && !isTeacher;
+
+    const matchesAdminTargetForGrade = (post: Post, viewerGradeOrSection: string): boolean => {
+      const postGrade = (post.grade || "").trim();
+      const postTargetSection = (post.targetSection || "").trim();
+      const postTargetSections = Array.isArray(post.targetSections) ? post.targetSections.filter(Boolean) : [];
+
+      if (postTargetSection || postTargetSections.length > 0) {
+        return matchesBroadcastAudience(post, {
+          grade: viewerGradeOrSection,
+          section: viewerGradeOrSection,
+          className: viewerGradeOrSection,
+          isTeacher: false,
+        });
+      }
+
+      if (!postGrade || postGrade === "جميع الصفوف" || isGeneralTarget(postGrade)) {
+        return true;
+      }
+
+      const targetBase = extractGradeBase(postGrade) || postGrade;
+      const viewerBase = extractGradeBase(viewerGradeOrSection) || viewerGradeOrSection;
+      const targetLetter = extractSectionLetter(postGrade);
+      const viewerLetter = extractSectionLetter(viewerGradeOrSection);
+
+      if (targetLetter && viewerLetter && targetLetter !== viewerLetter) {
+        return false;
+      }
+      if (targetLetter && !viewerLetter) {
+        return false;
+      }
+
+      const normPost = normalizeArabicGrade(postGrade);
+      const normViewer = normalizeArabicGrade(viewerBase);
+      if (
+        normPost.includes("اعداد") &&
+        (normViewer.includes("علمي") ||
+          normViewer.includes("ادبي") ||
+          normViewer.includes("رابع") ||
+          normViewer.includes("خامس") ||
+          normViewer.includes("سادس") ||
+          normViewer.includes("اعداد"))
+      ) {
+        return true;
+      }
+      if (
+        normPost.includes("متوسط") &&
+        !normPost.includes("اول") &&
+        !normPost.includes("ثاني") &&
+        !normPost.includes("ثالث") &&
+        normViewer.includes("متوسط")
+      ) {
+        return true;
+      }
+      if (
+        normPost.includes("ابتد") &&
+        !normPost.includes("اول") &&
+        !normPost.includes("ثاني") &&
+        !normPost.includes("ثالث") &&
+        !normPost.includes("رابع") &&
+        !normPost.includes("خامس") &&
+        !normPost.includes("سادس") &&
+        normViewer.includes("ابتد")
+      ) {
+        return true;
+      }
+
+      return isSingleGradeMatch(viewerBase, targetBase);
+    };
+
+    const filtered = rawPosts.filter((post) => {
+      // 1. Strict school isolation
+      if (post.schoolId !== "all") {
+        if (!isStrictSchoolMatch(post.schoolId, currentSchool)) {
+          return false;
+        }
+      } else if (post.type !== "admin") {
+        return false;
+      }
+
+      // 2. Admin sees all posts in their school
+      if (isRealAdminViewer) {
+        return true;
+      }
+
+      // 3. Teacher sees posts only for active selected section OR any of their assigned sections when "ALL"
+      if (isTeacher) {
+        const hasSpecificFilter =
+          !!selectedTeacherClass &&
+          selectedTeacherClass !== "ALL" &&
+          selectedTeacherClass !== "all" &&
+          selectedTeacherClass !== "كافة الشُعب";
+
+        if (hasSpecificFilter) {
+          if (post.type === "admin") {
+            return matchesAdminTargetForGrade(post, selectedTeacherClass);
+          }
+          return matchesBroadcastAudience(post, {
+            grade: selectedTeacherClass,
+            section: selectedTeacherClass,
+            className: selectedTeacherClass,
+            isTeacher: false,
+          });
+        }
+
+        if (viewerId && post.userId === viewerId) {
+          return true;
+        }
+
+        const assignedList = teacherAssignedSections || [];
+        if (assignedList.length === 0) {
+          return false;
+        }
+
+        if (post.type === "admin") {
+          return assignedList.some((sec) => matchesAdminTargetForGrade(post, sec.name));
+        }
+
+        return assignedList.some((sec) =>
+          matchesBroadcastAudience(post, {
+            grade: sec.name,
+            section: sec.name,
+            className: sec.name,
+            isTeacher: false,
+          }),
+        );
+      }
+
+      // 4. Student / Parent sees posts strictly matching their grade & exact section
+      const viewerSection = resolvedViewerStudentSection;
+      if (post.type === "admin") {
+        return matchesAdminTargetForGrade(post, viewerSection);
+      }
+
+      const matchesStudent = matchesBroadcastAudience(post, {
+        grade: viewerSection,
+        section: viewerSection,
+        className: viewerSection,
+        isTeacher: false,
+      });
+
+      if (!matchesStudent && viewerId && post.userId === viewerId) {
+        const postTargets = [
+          post.targetSection,
+          ...(Array.isArray(post.targetSections) ? post.targetSections : []),
+        ].filter(Boolean);
+        if (postTargets.length === 0) return true;
+      }
+
+      return matchesStudent;
+    });
+
+    return [...filtered].sort((a, b) => {
+      const pinDiff = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+      if (pinDiff !== 0) return pinDiff;
+      return ((b as any).rawTimestamp || 0) - ((a as any).rawTimestamp || 0);
+    });
+  }, [
+    rawPosts,
+    resolvedSchoolId,
+    schoolId,
+    userProfile?.role,
+    isTeacher,
+    selectedTeacherClass,
+    teacherAssignedSections,
+    resolvedViewerStudentSection,
+    getCurrentUserId,
+  ]);
   const [activeCommentPostId, setActiveCommentPostId] = useState<string | null>(
     null,
   );
@@ -4789,7 +5056,21 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
         postMediaGroup: newStoryMediaFiles || [],
         timestamp: serverTimestamp(),
         schoolId: resolvedSchoolId,
-        grade: grade || userProfile?.grade || null,
+        grade: isTeacher
+          ? (selectedTeacherClass && selectedTeacherClass !== "ALL" && selectedTeacherClass !== "كافة الشُعب"
+              ? selectedTeacherClass
+              : (teacherAssignedSections[0]?.name || grade || userProfile?.grade || null))
+          : (resolvedViewerStudentSection || grade || userProfile?.grade || null),
+        targetSection: isTeacher
+          ? (selectedTeacherClass && selectedTeacherClass !== "ALL" && selectedTeacherClass !== "كافة الشُعب"
+              ? selectedTeacherClass
+              : (teacherAssignedSections[0]?.name || null))
+          : (resolvedViewerStudentSection || null),
+        targetSections: isTeacher
+          ? (selectedTeacherClass && selectedTeacherClass !== "ALL" && selectedTeacherClass !== "كافة الشُعب"
+              ? [selectedTeacherClass]
+              : teacherAssignedSections.map((s) => s.name))
+          : (resolvedViewerStudentSection ? [resolvedViewerStudentSection] : []),
         type: isTeacher
           ? "teacher"
           : userProfile?.role === "admin"
@@ -5328,12 +5609,47 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
           id: doc.id,
           ...doc.data(),
         }));
-        // Only display stories <= 24 hours old and matching of the same level/grade!
         const now = Date.now();
         const cutoff = now - 24 * 60 * 60 * 1000;
+        const currentSchool = resolvedSchoolId || schoolId;
+        const isRealAdminViewer = userProfile?.role === "admin" && !isTeacher;
         const filtered = list.filter((story: any) => {
-          // Grade filter check
-          if (story.grade && grade && story.grade !== grade) return false;
+          // School filter check
+          if (story.schoolId && story.schoolId !== "all" && !isStrictSchoolMatch(story.schoolId, currentSchool)) {
+            return false;
+          }
+
+          // Grade & section filter check
+          if (!isRealAdminViewer && (story.grade || story.targetSection || (Array.isArray(story.targetSections) && story.targetSections.length > 0))) {
+            if (isTeacher) {
+              const hasSpecific = selectedTeacherClass && selectedTeacherClass !== "ALL" && selectedTeacherClass !== "كافة الشُعب";
+              if (hasSpecific) {
+                if (!matchesBroadcastAudience(story, {
+                  grade: selectedTeacherClass,
+                  section: selectedTeacherClass,
+                  className: selectedTeacherClass,
+                  isTeacher: false,
+                })) return false;
+              } else if (story.userId !== getCurrentUserId() && teacherAssignedSections.length > 0) {
+                const matchesAny = teacherAssignedSections.some((sec) =>
+                  matchesBroadcastAudience(story, {
+                    grade: sec.name,
+                    section: sec.name,
+                    className: sec.name,
+                    isTeacher: false,
+                  }),
+                );
+                if (!matchesAny) return false;
+              }
+            } else {
+              if (!matchesBroadcastAudience(story, {
+                grade: resolvedViewerStudentSection,
+                section: resolvedViewerStudentSection,
+                className: resolvedViewerStudentSection,
+                isTeacher: false,
+              })) return false;
+            }
+          }
 
           // 24 hours age cutoff check
           if (!story.timestamp) return true; // keep newly posted in-flight story
@@ -5347,7 +5663,7 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
       (err) => console.warn("Stories sub error:", err),
     );
     return () => unsubscribe();
-  }, [schoolId, grade, isTeacher, getCurrentUserId]);
+  }, [schoolId, resolvedSchoolId, grade, resolvedViewerStudentSection, isTeacher, userProfile?.role, selectedTeacherClass, teacherAssignedSections, getCurrentUserId]);
 
   const getLikedPosts = (): string[] => {
     const key = `liked_posts_${auth.currentUser?.uid || "guest"}`;
@@ -5413,74 +5729,7 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
         });
 
         fetchedPosts.sort((a: any, b: any) => (b.rawTimestamp || 0) - (a.rawTimestamp || 0));
-
-        // Filter with high-fidelity visibility matching
-        const filteredPosts = fetchedPosts.filter((post) => {
-          // Always show user's own posts to them
-          if (post.userId === getCurrentUserId()) return true;
-
-          // Must match school context
-          const isSchoolMatch =
-            !post.schoolId ||
-            post.schoolId === "all" ||
-            post.schoolId === schoolId;
-          if (!isSchoolMatch) return false;
-
-          // If it's a student/teacher post, use robust matching
-          if (post.type !== "admin") {
-            return matchesBroadcastAudience(post, {
-              grade: grade,
-              section: (userProfile as any)?.section || (userProfile as any)?.group || "",
-              className: (userProfile as any)?.className || (userProfile as any)?.class || "",
-              isTeacher: isTeacher
-            });
-          }
-
-          // For admin posts, determine visibility based on configured targets
-          const postGrade = post.grade || "";
-          if (
-            postGrade === "جميع الصفوف" ||
-            postGrade === "all" ||
-            !postGrade
-          ) {
-            return true;
-          }
-
-          // Check stage matches (primary, intermediate, preparatory)
-          const isStudentPrep = (g: string) =>
-            g.includes("علمي") ||
-            g.includes("أدبي") ||
-            g.includes("رابع") ||
-            g.includes("خامس") ||
-            g.includes("سادس") ||
-            g.includes("إعدادي");
-          const isStudentInter = (g: string) => g.includes("متوسط");
-          const isStudentPrimary = (g: string) => g.includes("ابتدائي");
-
-          if (postGrade.includes("الإعدادية") && isStudentPrep(grade))
-            return true;
-          if (postGrade.includes("المتوسطة") && isStudentInter(grade))
-            return true;
-          if (postGrade.includes("الابتدائية") && isStudentPrimary(grade))
-            return true;
-
-          // Otherwise exact match or substring check
-          if (
-            postGrade === grade ||
-            grade.includes(postGrade) ||
-            postGrade.includes(grade)
-          ) {
-            return true;
-          }
-
-          return false;
-        });
-
-        // Sort with Pinned first
-        filteredPosts.sort(
-          (a, b) => (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0),
-        );
-        setPosts(filteredPosts);
+        setRawPosts(fetchedPosts);
       },
       (error) => {
         handleFirestoreError(
@@ -5493,16 +5742,7 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
     );
 
     return () => unsubscribe();
-  }, [
-    schoolId,
-    grade,
-    (userProfile as any)?.section,
-    (userProfile as any)?.group,
-    (userProfile as any)?.className,
-    (userProfile as any)?.class,
-    isTeacher,
-    getCurrentUserId,
-  ]);
+  }, [schoolId]);
 
   const handleReactToPost = async (postId: string, sticker: string) => {
     try {
@@ -5685,6 +5925,30 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
       }
       try {
         const commentPrefix = shareText.trim() ? `${shareText.trim()}\n\n` : "";
+        let shareGradeVal = resolvedViewerStudentSection || grade || userProfile?.grade || "";
+        let shareTargetSection: string | null = resolvedViewerStudentSection || null;
+        let shareTargetSections: string[] = resolvedViewerStudentSection ? [resolvedViewerStudentSection] : [];
+
+        if (isTeacher) {
+          const validAssignedNames = (teacherAssignedSections || []).map((s) => s.name).filter(Boolean);
+          const targets =
+            selectedTeacherClass && selectedTeacherClass !== "ALL" && selectedTeacherClass !== "كافة الشُعب"
+              ? [selectedTeacherClass]
+              : (selectedPostSections.length > 0 ? selectedPostSections : validAssignedNames);
+          const cleanTargets = Array.from(new Set(targets.filter(Boolean)));
+          if (cleanTargets.length === 0) {
+            showToast("يرجى تحديد شعبة واحدة على الأقل للمشاركة", "error");
+            return;
+          }
+          shareTargetSections = cleanTargets;
+          shareTargetSection = cleanTargets.length === 1 ? cleanTargets[0] : null;
+          shareGradeVal = cleanTargets[0];
+        } else if (userProfile?.role === "admin") {
+          shareTargetSection = null;
+          shareTargetSections = [];
+          shareGradeVal = grade || userProfile?.grade || "جميع الصفوف";
+        }
+
         await addDoc(collection(db, "community_posts"), {
           userId: getCurrentUserId(),
           userName: getUserName(),
@@ -5694,9 +5958,9 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
           timestamp: serverTimestamp(),
           schoolId: resolvedSchoolId,
           schoolName: schoolName,
-          grade: grade || userProfile?.grade || "سادس علمي",
-          targetSection: isTeacher && selectedTeacherClass && selectedTeacherClass !== "ALL" ? selectedTeacherClass : null,
-          targetSections: isTeacher && selectedTeacherClass && selectedTeacherClass !== "ALL" ? [selectedTeacherClass] : [],
+          grade: shareGradeVal,
+          targetSection: shareTargetSection,
+          targetSections: shareTargetSections,
           type: isTeacher
             ? "teacher"
             : userProfile?.role === "admin"
@@ -5748,7 +6012,21 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
           postMedia: sharingPost.mediaUrl || null,
           timestamp: serverTimestamp(),
           schoolId: resolvedSchoolId,
-          grade: grade || userProfile?.grade || null,
+          grade: isTeacher
+            ? (selectedTeacherClass && selectedTeacherClass !== "ALL" && selectedTeacherClass !== "كافة الشُعب"
+                ? selectedTeacherClass
+                : (teacherAssignedSections[0]?.name || grade || userProfile?.grade || null))
+            : (resolvedViewerStudentSection || grade || userProfile?.grade || null),
+          targetSection: isTeacher
+            ? (selectedTeacherClass && selectedTeacherClass !== "ALL" && selectedTeacherClass !== "كافة الشُعب"
+                ? selectedTeacherClass
+                : (teacherAssignedSections[0]?.name || null))
+            : (resolvedViewerStudentSection || null),
+          targetSections: isTeacher
+            ? (selectedTeacherClass && selectedTeacherClass !== "ALL" && selectedTeacherClass !== "كافة الشُعب"
+                ? [selectedTeacherClass]
+                : teacherAssignedSections.map((s) => s.name))
+            : (resolvedViewerStudentSection ? [resolvedViewerStudentSection] : []),
           type: isTeacher
             ? "teacher"
             : userProfile?.role === "admin"
@@ -5831,7 +6109,36 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
     }
 
     try {
-      const isPostToAll = !selectedTeacherClass || selectedTeacherClass === "ALL";
+      let postGradeVal = resolvedViewerStudentSection || grade || userProfile?.grade || "";
+      let postTargetSection: string | null = resolvedViewerStudentSection || null;
+      let postTargetSections: string[] = resolvedViewerStudentSection ? [resolvedViewerStudentSection] : [];
+
+      if (isTeacher) {
+        const validAssignedNames = (teacherAssignedSections || []).map((s) => s.name).filter(Boolean);
+        const chosenSections = selectedPostSections.filter(
+          (s) => validAssignedNames.length === 0 || validAssignedNames.includes(s),
+        );
+        const fallbackSections =
+          selectedTeacherClass && selectedTeacherClass !== "ALL" && selectedTeacherClass !== "كافة الشُعب"
+            ? [selectedTeacherClass]
+            : validAssignedNames.slice(0, 1);
+        const finalTargets = Array.from(
+          new Set((chosenSections.length > 0 ? chosenSections : fallbackSections).filter(Boolean)),
+        );
+
+        if (finalTargets.length === 0) {
+          showToast("يرجى تحديد شعبة واحدة على الأقل للنشر", "error");
+          return;
+        }
+        postTargetSections = finalTargets;
+        postTargetSection = finalTargets.length === 1 ? finalTargets[0] : null;
+        postGradeVal = finalTargets[0];
+      } else if (userProfile?.role === "admin") {
+        postTargetSection = null;
+        postTargetSections = [];
+        postGradeVal = grade || userProfile?.grade || "جميع الصفوف";
+      }
+
       const postRef = await addDoc(collection(db, "community_posts"), {
         userId: getCurrentUserId(),
         userName: getUserName(),
@@ -5841,9 +6148,9 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
         timestamp: serverTimestamp(),
         schoolId: resolvedSchoolId,
         schoolName: schoolName,
-        grade: grade || userProfile?.grade || "سادس علمي",
-        targetSection: isTeacher && !isPostToAll ? selectedTeacherClass : null,
-        targetSections: isTeacher && !isPostToAll ? [selectedTeacherClass] : [],
+        grade: postGradeVal,
+        targetSection: postTargetSection,
+        targetSections: postTargetSections,
         type: isTeacher
           ? "teacher"
           : userProfile?.role === "admin"
@@ -5863,9 +6170,9 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
         timestamp: new Date(),
         schoolId: resolvedSchoolId,
         schoolName: schoolName,
-        grade: grade || userProfile?.grade || "سادس علمي",
-        targetSection: isTeacher && !isPostToAll ? selectedTeacherClass : null,
-        targetSections: isTeacher && !isPostToAll ? [selectedTeacherClass] : [],
+        grade: postGradeVal,
+        targetSection: postTargetSection,
+        targetSections: postTargetSections,
         type: isTeacher
           ? "teacher"
           : userProfile?.role === "admin"
@@ -6836,6 +7143,8 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
     renderStroke,
     renderWhiteboardBackground,
     resolvedSchoolId,
+    resolvedStudentSection,
+    resolvedViewerStudentSection,
     resolvedTicketCount,
     revealedSolutions,
     savedStudentNotes,
@@ -6855,6 +7164,7 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
     selectedEvaluationSubTab,
     selectedMaterialIndex,
     selectedPaperForExtraction,
+    selectedPostSections,
     selectedQuality,
     selectedTeacherClass,
     setAcademyPages,
@@ -7033,6 +7343,7 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
     setSelectedEvaluationSubTab,
     setSelectedMaterialIndex,
     setSelectedPaperForExtraction,
+    setSelectedPostSections,
     setSelectedQuality,
     setSelectedTeacherClass,
     setShareText,

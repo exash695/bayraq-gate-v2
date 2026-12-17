@@ -177,6 +177,60 @@ export function isSchoolMatch(
 }
 
 /**
+ * Normalizes a schoolId to its canonical form (e.g. school_awail_ghamas -> school1, school1-boys -> school1, academy -> general).
+ * Returns "" for empty, "null", or "undefined".
+ */
+export function normalizeCanonicalSchoolId(id?: string | null): string {
+  if (!id || typeof id !== "string") return "";
+  let cleaned = id.trim().toLowerCase();
+  if (!cleaned || cleaned === "null" || cleaned === "undefined") return "";
+  cleaned = cleaned.replace(/-(boys|girls)$/i, "");
+  if (
+    cleaned === "school_awail_ghamas" ||
+    cleaned === "ghamas_awail" ||
+    cleaned === "s_awail_ghamas" ||
+    cleaned === "s1"
+  ) {
+    return "school1";
+  }
+  if (/^s[2-8]$/.test(cleaned)) {
+    return "school" + cleaned.slice(1);
+  }
+  if (cleaned === "academy") {
+    return "general";
+  }
+  return cleaned;
+}
+
+/**
+ * Returns true only if the schoolId represents an actual enrolled school (not "general", "academy", "all", or empty).
+ */
+export function isRealSchoolId(id?: string | null): boolean {
+  const norm = normalizeCanonicalSchoolId(id);
+  return Boolean(
+    norm &&
+    norm !== "general" &&
+    norm !== "academy" &&
+    norm !== "all" &&
+    norm !== "global" &&
+    norm !== "central"
+  );
+}
+
+/**
+ * Strict school equality check (NO wildcarding for "general", "all", or empty IDs).
+ */
+export function isStrictSchoolMatch(
+  schoolA?: string | null,
+  schoolB?: string | null
+): boolean {
+  const normA = normalizeCanonicalSchoolId(schoolA);
+  const normB = normalizeCanonicalSchoolId(schoolB);
+  if (!normA || !normB) return false;
+  return normA === normB;
+}
+
+/**
  * Normalizes an Arabic letter to a canonical form (e.g. 'أ', 'إ', 'آ', 'ا' -> 'أ', 'ه', 'ة', 'هـ' -> 'هـ')
  */
 export function normalizeSectionLetter(letter: string | null | undefined): string {
@@ -249,6 +303,7 @@ export function extractGradeBase(raw: string | null | undefined): string {
     .replace(/\(([\u0621-\u064Aa-zA-Z0-9]+)\)/g, "")
     .replace(/شعبة\s*[\u0621-\u064Aa-zA-Z0-9]+/g, "")
     .replace(/[\s\-_–—]+[\u0621-\u064Aa-zA-Z0-9]$/, "")
+    .replace(/[\s\-_–—]+$/g, "")
     .replace(/\s+/g, " ")
     .trim();
   return s;
@@ -348,9 +403,10 @@ export function matchesBroadcastAudience(
   const studentGradeBase =
     extractGradeBase(studentGradeStr) ||
     extractGradeBase(studentClassStr) ||
+    extractGradeBase(studentSectionStr) ||
     studentGradeStr;
 
-  // If viewer is viewing "ALL", and it's a teacher, grade match is sufficient
+  // If viewer is a teacher viewing "ALL", grade match is sufficient when a grade is selected
   if (isAllStudentSection && student.isTeacher) {
     if (studentGradeBase && studentGradeBase !== "ALL" && studentGradeBase !== "all") {
       const allGradeCandidates = [
@@ -367,11 +423,22 @@ export function matchesBroadcastAudience(
   // 2. Grade check first!
   // If the broadcast has targetGrades or specific target sections, student's grade must match!
   const allTargetGradeCandidates = [
-    ...gradesList,
-    ...specificTargetSections.map((sec) => extractGradeBase(sec)).filter(Boolean),
+    ...gradesList.filter((g) => !isGeneralTarget(g)),
+    ...specificTargetSections.map((sec) => extractGradeBase(sec) || sec).filter(Boolean),
   ];
 
+  // A non-admin student/teacher post with no explicit target grade/section must NOT leak to random viewers
+  if (allTargetGradeCandidates.length === 0 && !isSpecificSectionBroadcast) {
+    const hasExplicitAllGrade = gradesList.some((g) => isGeneralTarget(g) && g.trim() !== "");
+    if (!hasExplicitAllGrade || broadcast.type === "student") {
+      return false;
+    }
+  }
+
   if (allTargetGradeCandidates.length > 0) {
+    if (!studentGradeBase || isGeneralTarget(studentGradeBase) || studentGradeBase === "غير محدد") {
+      return false;
+    }
     const gradeMatches = matchesTargetGrades(studentGradeBase, allTargetGradeCandidates);
     if (!gradeMatches) {
       // Different grade altogether (e.g. Student is in Grade 2, Broadcast is for Grade 1)

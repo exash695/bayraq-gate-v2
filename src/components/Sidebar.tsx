@@ -185,12 +185,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
       safeStorage.setItem('s6_user_logged_out', 'true');
       safeStorage.removeItem('bayraq_user_role');
       safeStorage.removeItem('s6_selectedSchoolId');
+      safeStorage.removeItem('s6_preferred_school');
       safeStorage.removeItem('s6_isSchoolVerified');
       safeStorage.removeItem('s6_portalType');
+      safeStorage.removeItem('s6_cached_teacher_data');
+      safeStorage.removeItem('bayraq_custom_auth_user');
+      safeStorage.removeItem('bairaq_primary_user_session');
       safeStorage.removeItem('bayraq_cached_user_profile');
       safeStorage.removeItem('bairaq_cached_auth_user');
       safeStorage.removeItem('s6_verified_student_info');
       safeStorage.removeItem('s6_selected_student_grade');
+      safeStorage.removeItem('s6_target_tab');
+      safeStorage.removeItem('s6_target_parent_tab');
       safeStorage.removeItem('s6_activeSection');
       await customAuth.logout();
       window.location.reload();
@@ -420,19 +426,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   }
                 </h2>
                 {(() => {
+                  const explicitRole = String(userProfile?.role || portalType || "").toLowerCase();
+                  const isParentRole = explicitRole === "parent";
+                  const isStudentRole = explicitRole === "student";
+                  const isDriverRole = explicitRole === "driver";
+                  const isAdminRole = explicitRole === "admin" || explicitRole.startsWith("admin-") || (Boolean(userProfile?.isAdmin) && !isParentRole && !isStudentRole);
+
                   const userName = String(userProfile?.fullName || userProfile?.name || auth.currentUser?.displayName || "");
                   const isTeacherName = /أستاذ|استاذ|معلم|المعلم|دكتور|المحاضر/i.test(userName);
-                  const isTeacherRole = 
-                    userProfile?.role === "teacher" || 
-                    portalType === "teacher" || 
-                    Boolean(userProfile?.teacherId) || 
-                    Boolean(userProfile?.specialization) || 
-                    Boolean(userProfile?.subject) ||
-                    isTeacherName;
-
-                  const isAdminRole = userProfile?.role === "admin" || portalType?.startsWith("admin") || Boolean(userProfile?.isAdmin);
-                  const isParentRole = userProfile?.role === "parent" || portalType === "parent";
-                  const isDriverRole = userProfile?.role === "driver" || portalType === "driver";
+                  const isTeacherRole =
+                    !isParentRole &&
+                    !isStudentRole &&
+                    !isAdminRole &&
+                    !isDriverRole &&
+                    (explicitRole === "teacher" ||
+                      Boolean(userProfile?.teacherId) ||
+                      Boolean(userProfile?.specialization) ||
+                      Boolean(userProfile?.subject) ||
+                      isTeacherName);
 
                   let badgeText = "طالب فارس";
                   let badgeStyle = "bg-blue-500/15 border-blue-500/30 text-blue-300";
@@ -440,18 +451,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   if (isDev) {
                     badgeText = "مطور المنظومة ⚙️";
                     badgeStyle = "bg-purple-500/15 border-purple-500/30 text-purple-300";
-                  } else if (isTeacherRole) {
-                    badgeText = userProfile?.subject ? `أستاذ ${userProfile.subject}` : (userProfile?.specialization ? `أستاذ ${userProfile.specialization}` : "أستاذ محاضر 👨‍🏫");
-                    badgeStyle = "bg-amber-500/15 border-amber-500/30 text-amber-300";
-                  } else if (isAdminRole) {
-                    badgeText = "إدارة المدرسة 🏫";
-                    badgeStyle = "bg-[#FFD600]/15 border-[#FFD600]/30 text-[#FFD600]";
                   } else if (isParentRole) {
                     badgeText = "ولي أمر 👨‍👩‍👧‍👦";
                     badgeStyle = "bg-emerald-500/15 border-emerald-500/30 text-emerald-300";
+                  } else if (isAdminRole) {
+                    badgeText = "إدارة المدرسة 🏫";
+                    badgeStyle = "bg-[#FFD600]/15 border-[#FFD600]/30 text-[#FFD600]";
                   } else if (isDriverRole) {
                     badgeText = "سائق حافلة 🚌";
                     badgeStyle = "bg-cyan-500/15 border-cyan-500/30 text-cyan-300";
+                  } else if (isTeacherRole) {
+                    badgeText = userProfile?.subject ? `أستاذ ${userProfile.subject}` : (userProfile?.specialization ? `أستاذ ${userProfile.specialization}` : "أستاذ محاضر 👨‍🏫");
+                    badgeStyle = "bg-amber-500/15 border-amber-500/30 text-amber-300";
                   } else {
                     badgeText = userProfile?.rank ? (rankDisplay[userProfile?.rank as keyof typeof rankDisplay] || userProfile.rank) : (language === 'ar' ? 'طالب فارس' : t.squire);
                   }

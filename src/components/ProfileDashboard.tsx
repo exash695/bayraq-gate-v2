@@ -304,8 +304,12 @@ export const ProfileDashboard = ({ userProfile, progress, language }: { userProf
             safeStorage.setItem('s6_user_logged_out', 'true');
             safeStorage.removeItem('bayraq_user_role');
             safeStorage.removeItem('s6_selectedSchoolId');
+            safeStorage.removeItem('s6_preferred_school');
             safeStorage.removeItem('s6_isSchoolVerified');
             safeStorage.removeItem('s6_portalType');
+            safeStorage.removeItem('s6_cached_teacher_data');
+            safeStorage.removeItem('bayraq_custom_auth_user');
+            safeStorage.removeItem('bairaq_primary_user_session');
             safeStorage.removeItem('bayraq_cached_user_profile');
             safeStorage.removeItem('bairaq_cached_auth_user');
             safeStorage.removeItem('s6_verified_student_info');

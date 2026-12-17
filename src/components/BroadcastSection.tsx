@@ -1,12 +1,13 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Megaphone, Bell, History, AlertCircle, Trash2, Radio, CheckCircle, Target, Sparkles, Mic, Square, Play, Pause, RotateCcw, Volume2, Users, GraduationCap, UserCheck, HeartHandshake, UploadCloud, FileText } from 'lucide-react';
+import { Megaphone, Bell, History, AlertCircle, Trash2, Radio, CheckCircle, Target, Sparkles, Mic, Square, Play, Pause, RotateCcw, Volume2, Users, GraduationCap, UserCheck, HeartHandshake, UploadCloud, FileText, Image as ImageIcon, X, ZoomIn } from 'lucide-react';
 import { ConfirmDialog } from './ConfirmDialog';
 import { broadcastService } from '../services/broadcastService';
 import { logActivity } from '../utils/auditLogger';
 import { academicService } from '../services/academicService';
 import { doc, deleteDoc, db } from '../lib/firebase';
 import { uploadFileToR2 } from '../services/uploadService';
+import { compressImage } from '../utils/imageCompressor';
 
 interface VerticalScrollPickerProps {
   value: number;
@@ -160,7 +161,7 @@ const VerticalScrollPicker: React.FC<VerticalScrollPickerProps> = ({ value, onCh
 };
 
 interface BroadcastSectionProps {
-  onSendMessage?: (message: string, targetGrades: string[], duration: number, targetSection?: string, targetSections?: string[]) => void;
+  onSendMessage?: (message: string, targetGrades: string[], duration: number, targetSection?: string, targetSections?: string[], audioUrl?: string, targetRoles?: string[], imageUrl?: string, broadcastId?: string) => void;
   onUpdateMessage?: (broadcastId: string, newMessage: string) => void;
   onDeleteMessage?: (id: string) => void;
   showToast: (message: string, type?: 'success' | 'error') => void;
@@ -200,10 +201,45 @@ export const BroadcastSection: React.FC<BroadcastSectionProps> = ({
   const [isPlayingPreview, setIsPlayingPreview] = React.useState<boolean>(false);
   const [isUploadingAudio, setIsUploadingAudio] = React.useState<boolean>(false);
 
+  // Image Attachment State & Refs
+  const [selectedImageFile, setSelectedImageFile] = React.useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = React.useState<string | null>(null);
+  const [isUploadingImage, setIsUploadingImage] = React.useState<boolean>(false);
+  const [lightboxImageUrl, setLightboxImageUrl] = React.useState<string | null>(null);
+  const imageInputRef = React.useRef<HTMLInputElement | null>(null);
+
   const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
   const audioChunksRef = React.useRef<Blob[]>([]);
   const timerRef = React.useRef<any>(null);
   const previewAudioRef = React.useRef<HTMLAudioElement | null>(null);
+
+  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('يرجى اختيار ملف صورة صالح (JPG / PNG / WebP)', 'error');
+      return;
+    }
+    if (imagePreviewUrl && imagePreviewUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(imagePreviewUrl);
+    }
+    setSelectedImageFile(file);
+    setImagePreviewUrl(URL.createObjectURL(file));
+    if (imageInputRef.current) {
+      imageInputRef.current.value = '';
+    }
+  };
+
+  const resetImage = () => {
+    if (imagePreviewUrl && imagePreviewUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(imagePreviewUrl);
+    }
+    setSelectedImageFile(null);
+    setImagePreviewUrl(null);
+    if (imageInputRef.current) {
+      imageInputRef.current.value = '';
+    }
+  };
 
   const toggleTargetRole = (role: 'all' | 'teachers' | 'students' | 'parents') => {
     if (role === 'all') {
@@ -470,8 +506,8 @@ export const BroadcastSection: React.FC<BroadcastSectionProps> = ({
   };
 
   const handleSend = async () => {
-    if (!message.trim() && !audioBlob && !audioPreviewUrl) {
-      showToast('يرجى كتابة رسالة نصية أو تسجيل بصمة صوتية للبث', 'error');
+    if (!message.trim() && !audioBlob && !audioPreviewUrl && !selectedImageFile && !imagePreviewUrl) {
+      showToast('يرجى كتابة رسالة نصية أو إرفاق صورة أو تسجيل بصمة صوتية للبث', 'error');
       return;
     }
 
@@ -527,6 +563,30 @@ export const BroadcastSection: React.FC<BroadcastSectionProps> = ({
       setIsUploadingAudio(false);
     }
 
+    // Handle image upload to Cloudflare R2 / Server if selectedImageFile exists
+    let uploadedImageUrl: string | null = null;
+    if (selectedImageFile) {
+      setIsUploadingImage(true);
+      try {
+        uploadedImageUrl = await uploadFileToR2(selectedImageFile);
+      } catch (err: any) {
+        console.warn('Image R2 upload warning, compressing to base64 fallback:', err);
+      }
+      if (!uploadedImageUrl || (!uploadedImageUrl.startsWith('http') && !uploadedImageUrl.startsWith('/') && !uploadedImageUrl.startsWith('data:'))) {
+        try {
+          uploadedImageUrl = await compressImage(selectedImageFile, 1100, 0.8);
+        } catch {
+          uploadedImageUrl = await new Promise<string>((res) => {
+            const reader = new FileReader();
+            reader.onloadend = () => res((reader.result as string) || '');
+            reader.onerror = () => res('');
+            reader.readAsDataURL(selectedImageFile);
+          });
+        }
+      }
+      setIsUploadingImage(false);
+    }
+
     // Determine section targeting
     const isSpecificSection = isSingleGradeSelected && selectedSection && selectedSection !== 'ALL';
     const targetSectionVal = isSpecificSection ? selectedSection : 'ALL';
@@ -540,12 +600,18 @@ export const BroadcastSection: React.FC<BroadcastSectionProps> = ({
 
     const expiryMs = Date.now() + durationInHours * 3600 * 1000;
     const broadcastId = `br_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const defaultMsg = uploadedImageUrl || imagePreviewUrl
+      ? 'إعلان مصور من الإذاعة المدرسية 🖼️'
+      : 'تسجيل صوتی من الإذاعة المدرسية 📻';
+    const resolvedMessage = msg || defaultMsg;
+    const finalAudioUrl = uploadedAudioUrl || audioPreviewUrl || undefined;
+    const finalImageUrl = uploadedImageUrl || (imagePreviewUrl && !imagePreviewUrl.startsWith('blob:') ? imagePreviewUrl : undefined);
 
     // Optimistic UI update in Smart Broadcast Log
     const optimisticBroadcast = {
       id: broadcastId,
       schoolId: schoolId || 'school1',
-      message: msg || 'تسجيل صوتی من الإذاعة المدرسية 📻',
+      message: resolvedMessage,
       targetGrades: targetGradesVal,
       targetSection: targetSectionVal,
       targetSections: targetSectionsVal,
@@ -555,7 +621,8 @@ export const BroadcastSection: React.FC<BroadcastSectionProps> = ({
       author: 'الإدارة المدرسية',
       subject: 'الإذاعة المدرسية',
       targetLocation: 'ticker',
-      audioUrl: uploadedAudioUrl || audioPreviewUrl,
+      audioUrl: finalAudioUrl || null,
+      imageUrl: finalImageUrl || imagePreviewUrl || null,
       targetRoles: targetRoles,
       timestampMs: Date.now(),
       createdAt: new Date()
@@ -563,14 +630,14 @@ export const BroadcastSection: React.FC<BroadcastSectionProps> = ({
     setHistory(prev => [optimisticBroadcast, ...prev.filter(b => b.id !== optimisticBroadcast.id)]);
     setMessage('');
     resetRecording();
+    resetImage();
 
     try {
-      // 1. Core database persistence with full audioUrl and targetRoles
-      const finalAudioUrl = uploadedAudioUrl || audioPreviewUrl || undefined;
+      // 1. Core database persistence with full audioUrl, imageUrl, and targetRoles
       await broadcastService.sendBroadcast({
         id: broadcastId,
         schoolId: schoolId || 'school1',
-        message: msg || 'تسجيل صوتی من الإذاعة المدرسية 📻',
+        message: resolvedMessage,
         targetGrades: targetGradesVal,
         targetSection: targetSectionVal,
         targetSections: targetSectionsVal,
@@ -580,6 +647,7 @@ export const BroadcastSection: React.FC<BroadcastSectionProps> = ({
         subject: 'الإذاعة المدرسية',
         targetLocation: 'ticker',
         audioUrl: finalAudioUrl,
+        imageUrl: finalImageUrl,
         targetRoles: targetRoles
       });
 
@@ -587,13 +655,15 @@ export const BroadcastSection: React.FC<BroadcastSectionProps> = ({
       if (onSendMessage) {
         try {
           (onSendMessage as any)(
-            msg || 'تسجيل صوتی من الإذاعة المدرسية 📻', 
+            resolvedMessage, 
             targetGradesVal, 
             durationInHours, 
             targetSectionVal, 
             targetSectionsVal,
             finalAudioUrl,
-            targetRoles
+            targetRoles,
+            finalImageUrl,
+            broadcastId
           );
         } catch (err) {
           console.warn('onSendMessage listener notice:', err);
@@ -630,6 +700,28 @@ export const BroadcastSection: React.FC<BroadcastSectionProps> = ({
          title="تأكيد الحذف"
          message="هل أنت متأكد من حذف هذا البث الإذاعي نهائياً؟"
       />
+
+      {/* Image Lightbox Modal */}
+      {lightboxImageUrl && (
+        <div
+          onClick={() => setLightboxImageUrl(null)}
+          className="fixed inset-0 z-[9999] bg-black/90 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxImageUrl(null)}
+            className="absolute top-5 left-5 w-11 h-11 rounded-full bg-white/10 hover:bg-rose-500 text-white flex items-center justify-center transition-all cursor-pointer"
+          >
+            <X size={22} />
+          </button>
+          <img
+            src={lightboxImageUrl}
+            alt="معاينة صورة الإذاعة"
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[88vh] rounded-2xl object-contain border border-white/15 shadow-2xl"
+          />
+        </div>
+      )}
 
       {/* 1. Edge-to-Edge Banner Header */}
       <div className="w-full bg-gradient-to-b from-rose-950/40 via-[#0D1126] to-[#0A0D1E] py-8 sm:py-10 px-4 sm:px-8 text-center space-y-6 border-b border-rose-500/20">
@@ -900,8 +992,87 @@ export const BroadcastSection: React.FC<BroadcastSectionProps> = ({
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               className="w-full h-36 bg-white/[0.04] border border-white/15 focus:border-rose-500 rounded-2xl p-5 text-white font-bold text-sm sm:text-base outline-none transition-all resize-none placeholder:text-white/30 leading-relaxed shadow-inner"
-              placeholder="اكتب نص التبليغ أو الإعلان النصي الذي سيظهر في مركز التبليغات وعلى هواتف المستهدفين..."
+              placeholder="اكتب نص التبليغ أو وصفاً بخصوص الصورة المرفقة ليظهر في مركز التبليغات وعلى هواتف المستهدفين..."
             ></textarea>
+         </div>
+
+         {/* Optional Image Attachment Widget */}
+         <div className="space-y-4 pt-2 border-t border-white/10">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <span className="text-xs font-black text-cyan-300 flex items-center gap-2">
+                <ImageIcon className="text-cyan-400" size={16} />
+                <span>إرفاق صورة في الإذاعة المدرسية 🖼️</span>
+                <span className="text-[10px] bg-cyan-500/20 text-cyan-300 px-2.5 py-0.5 rounded-full border border-cyan-500/30 font-bold">
+                  ميزة إضافية اختيارية
+                </span>
+              </span>
+              {imagePreviewUrl && (
+                <button
+                  type="button"
+                  onClick={resetImage}
+                  className="text-white/60 hover:text-rose-400 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <X size={14} />
+                  <span>إزالة الصورة</span>
+                </button>
+              )}
+            </div>
+
+            <p className="text-white/50 text-[10px] sm:text-xs font-bold">
+              💡 يمكنك نشر صورة توضيحية أو جدول أو كتاب رسمي في الإذاعة المدرسية مع كتابة نص أو تعليق بخصوصها في حقل الرسالة أعلاه.
+            </p>
+
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleImageSelect}
+              className="hidden"
+            />
+
+            {!imagePreviewUrl ? (
+              <div
+                onClick={() => imageInputRef.current?.click()}
+                className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-cyan-500/30 rounded-2xl bg-cyan-500/[0.03] hover:bg-cyan-500/[0.07] transition-all cursor-pointer group"
+              >
+                <div className="w-16 h-16 rounded-full bg-cyan-500/20 border-2 border-cyan-400 text-cyan-300 group-hover:bg-cyan-500 group-hover:text-black flex items-center justify-center transition-all shadow-xl shadow-cyan-950/40 group-hover:scale-110">
+                  <ImageIcon size={28} />
+                </div>
+                <p className="text-white/90 text-xs sm:text-sm font-extrabold mt-3">انقر لاختيار صورة للنشر في الإذاعة المدرسية 🖼️</p>
+                <p className="text-white/40 text-[10px] sm:text-xs mt-0.5 font-bold">ستظهر الصورة بوضوح مع النص المكتوب في مركز التبليغات لجميع المستهدفين</p>
+              </div>
+            ) : (
+              <div className="p-4 border border-cyan-500/30 rounded-2xl bg-cyan-500/10 space-y-3">
+                <div className="relative rounded-xl overflow-hidden bg-black/50 border border-white/10 group">
+                  <img
+                    src={imagePreviewUrl}
+                    alt="معاينة الصورة المرفقة"
+                    onClick={() => setLightboxImageUrl(imagePreviewUrl)}
+                    className="w-full max-h-72 object-contain mx-auto cursor-zoom-in"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setLightboxImageUrl(imagePreviewUrl)}
+                    className="absolute bottom-3 left-3 px-3 py-1.5 rounded-lg bg-black/70 text-white text-[10px] font-black flex items-center gap-1.5 border border-white/15 hover:bg-black cursor-pointer"
+                  >
+                    <ZoomIn size={13} />
+                    <span>تكبير الصورة</span>
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-bold text-cyan-200 truncate">
+                    ✅ الصورة جاهزة للنشر {message.trim() ? 'مع النص المكتوب' : '(يمكنك كتابة تعليق بخصوصها أعلاه)'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => imageInputRef.current?.click()}
+                    className="px-3.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 text-xs font-black border border-cyan-400/30 transition-all cursor-pointer"
+                  >
+                    تغيير الصورة
+                  </button>
+                </div>
+              </div>
+            )}
          </div>
 
          {/* Optional Voice Recording Widget */}
@@ -999,30 +1170,38 @@ export const BroadcastSection: React.FC<BroadcastSectionProps> = ({
          {/* Dynamic Send Button */}
          <div className="space-y-2 pt-4">
             <button 
-              disabled={isUploadingAudio || (!message.trim() && !audioBlob && !audioPreviewUrl) || (level === 'preparatory' && !selectedGrades.includes('الجميع') && selectedBranches.length === 0)}
+              disabled={isUploadingAudio || isUploadingImage || (!message.trim() && !audioBlob && !audioPreviewUrl && !selectedImageFile && !imagePreviewUrl) || (level === 'preparatory' && !selectedGrades.includes('الجميع') && selectedBranches.length === 0)}
               onClick={handleSend}
               className="w-full h-16 sm:h-20 bg-rose-600 hover:bg-rose-500 rounded-2xl text-white font-black text-base sm:text-lg shadow-xl shadow-rose-950/60 active:scale-[0.99] transition-all flex items-center justify-center gap-3 disabled:opacity-40 disabled:grayscale cursor-pointer group"
             >
-               {isUploadingAudio ? (
+               {(isUploadingAudio || isUploadingImage) ? (
                  <UploadCloud size={26} className="animate-bounce text-white" />
                ) : (
                  <Bell size={26} className="group-hover:rotate-12 transition-transform" />
                )}
                <span>
-                 {isUploadingAudio
-                   ? 'جاري رفّع البصمة الصوتية ونشر التبليغ...'
-                   : (message.trim() && audioBlob 
-                       ? 'إطلاق التبليغ النصي + البصمة الصوتية 📢🎙️'
-                       : (audioBlob 
-                           ? 'إطلاق البث الصوتي من الإذاعة المدرسية 🎙️' 
-                           : (message.trim() 
-                               ? (selectedGrades.includes('الجميع') ? 'إرسال التبليغ النصي لكافة الصفوف 📢' : `إرسال التبليغ النصي لـ (${activeTargetLabel}) 📢`)
-                               : 'يرجى كتابة نص أو تسجيل بصمة صوتية للإرسال')))}
+                 {isUploadingImage
+                   ? 'جاري رفع الصورة ونشر البث الإذاعي...'
+                   : isUploadingAudio
+                     ? 'جاري رفع البصمة الصوتية ونشر التبليغ...'
+                     : (() => {
+                         const hasMsg = !!message.trim();
+                         const hasAudio = !!(audioBlob || audioPreviewUrl);
+                         const hasImg = !!(selectedImageFile || imagePreviewUrl);
+                         if (hasImg && hasMsg && hasAudio) return 'إطلاق الصورة + النص + البصمة الصوتية 📢🖼️🎙️';
+                         if (hasImg && hasMsg) return 'نشر الصورة والتعليق في الإذاعة المدرسية 📢🖼️';
+                         if (hasImg && hasAudio) return 'نشر الصورة والبصمة الصوتية في الإذاعة 🖼️🎙️';
+                         if (hasImg) return 'نشر الصورة في الإذاعة المدرسية 🖼️';
+                         if (hasMsg && hasAudio) return 'إطلاق التبليغ النصي + البصمة الصوتية 📢🎙️';
+                         if (hasAudio) return 'إطلاق البث الصوتي من الإذاعة المدرسية 🎙️';
+                         if (hasMsg) return selectedGrades.includes('الجميع') ? 'إرسال التبليغ النصي لكافة الصفوف 📢' : `إرسال التبليغ النصي لـ (${activeTargetLabel}) 📢`;
+                         return 'يرجى كتابة نص أو إرفاق صورة أو تسجيل بصمة صوتية للإرسال';
+                       })()}
                </span>
             </button>
-            {(!message.trim() && !audioBlob) && (
+            {(!message.trim() && !audioBlob && !selectedImageFile && !imagePreviewUrl) && (
               <p className="text-[10px] sm:text-xs text-white/40 text-center font-bold">
-                * يمكنك كتابة نص التبليغ، أو تسجيل بصمة صوتية، أو دمج الاثنين معاً.
+                * يمكنك كتابة نص التبليغ، أو إرفاق صورة، أو تسجيل بصمة صوتية، أو دمجها معاً.
               </p>
             )}
          </div>
@@ -1095,8 +1274,24 @@ export const BroadcastSection: React.FC<BroadcastSectionProps> = ({
                           </div>
                         ) : (
                           <div className="space-y-2">
-                              <p className="text-white text-sm sm:text-base font-black leading-snug">{br.message}</p>
-                              
+                              <p className="text-white text-sm sm:text-base font-black leading-snug whitespace-pre-line">{br.message}</p>
+
+                              {/* Image Preview in History Log */}
+                              {(() => {
+                                const logImageUrl = br.imageUrl || br.image_url || br.image || br.mediaUrl;
+                                if (!logImageUrl) return null;
+                                return (
+                                  <div className="mt-2.5 rounded-xl overflow-hidden bg-black/50 border border-cyan-500/30 max-w-md">
+                                    <img
+                                      src={logImageUrl}
+                                      alt="صورة الإذاعة المدرسية"
+                                      onClick={() => setLightboxImageUrl(logImageUrl)}
+                                      className="w-full max-h-64 object-contain cursor-zoom-in"
+                                    />
+                                  </div>
+                                );
+                              })()}
+
                               {/* Audio Player in History Log */}
                               {(() => {
                                 const logAudioUrl = br.audioUrl || br.audio_url || br.audio || br.soundUrl || br.voiceUrl;

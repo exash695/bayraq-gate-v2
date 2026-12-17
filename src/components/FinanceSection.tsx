@@ -695,7 +695,7 @@ export const FinanceSection: React.FC<FinanceSectionProps> = ({
   
   // Staff Salaries State from Firebase
   const [staffSalaries, setStaffSalaries] = useState<any[]>([]);
-  const [teachersList, setTeachersList] = useState<any[]>(() => staffService.getCachedTeachers(selectedSchoolId || 'all'));
+  const [teachersList, setTeachersList] = useState<any[]>(() => selectedSchoolId ? staffService.getCachedTeachers(selectedSchoolId) : []);
   const [activeFinanceSubTab, setActiveFinanceSubTab] = useState<'teachers' | 'staff'>('teachers');
   const [selectedMonth, setSelectedMonth] = useState(() => {
     const d = new Date();
@@ -705,9 +705,9 @@ export const FinanceSection: React.FC<FinanceSectionProps> = ({
   const [showConfirmPayment, setShowConfirmPayment] = useState(false);
 
   useEffect(() => {
-    if (!selectedSchoolId && !schoolName) return;
+    if (!selectedSchoolId) return;
 
-    const unsubTeachers = staffService.subscribeToTeachers(selectedSchoolId || 'all', (teachers) => {
+    const unsubTeachers = staffService.subscribeToTeachers(selectedSchoolId, (teachers) => {
       if (teachers) {
         setTeachersList(teachers);
       }

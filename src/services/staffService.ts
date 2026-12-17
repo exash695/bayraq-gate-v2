@@ -1,54 +1,75 @@
 import { safeStorage } from '../lib/storage';
 import { realtimeManager } from '../lib/realtimeManager';
+import { normalizeCanonicalSchoolId, isStrictSchoolMatch } from '../utils/gradeMatcher';
 
 const staffCache = new Map<string, { data: any[]; raw: string }>();
+
+const resolveTeacherQueryKey = (schoolId?: string): string => {
+  if (!schoolId) return '';
+  const trimmed = String(schoolId).trim();
+  if (!trimmed) return '';
+  if (trimmed.toLowerCase() === 'all' || trimmed.toLowerCase() === 'global') return 'all';
+  return normalizeCanonicalSchoolId(trimmed) || trimmed;
+};
+
+const filterBySchoolStrict = (list: any[], key: string): any[] => {
+  if (!Array.isArray(list)) return [];
+  if (!key || key === 'all') return list;
+  return list.filter((t: any) => t && t.schoolId && isStrictSchoolMatch(t.schoolId, key));
+};
 
 export const staffService = {
   // Teachers & Staff
   subscribeToTeachers: (schoolId: string | undefined, callback: (teachers: any[]) => void): (() => void) => {
-    const key = schoolId || 'all';
+    const key = resolveTeacherQueryKey(schoolId);
+    if (!key) {
+      callback([]);
+      return () => {};
+    }
     // 1. Immediately call with cache if available
-    const cached = staffService.getCachedTeachers(schoolId);
+    const cached = staffService.getCachedTeachers(key);
     if (cached && cached.length > 0) {
       callback(cached);
     }
     // 2. Fetch in background
-    staffService.getTeachers(schoolId).then((fresh) => {
+    staffService.getTeachers(key).then((fresh) => {
       callback(fresh);
     });
     // 3. Listen to realtime updates
     const unsub = realtimeManager.on('teachers_updated', async () => {
-      const updated = await staffService.getTeachers(schoolId);
+      const updated = await staffService.getTeachers(key);
       callback(updated);
     });
     return unsub;
   },
 
   getTeachers: async (schoolId?: string) => {
-    const key = schoolId || 'all';
+    const key = resolveTeacherQueryKey(schoolId);
+    if (!key) return [];
 
     // Instant Synchronous Cache Check
     if (!staffCache.has(key)) {
       try {
         const stored = safeStorage.getItem(`s6_cache_teachers_${key}`);
         if (stored) {
-          const parsed = JSON.parse(stored);
-          staffCache.set(key, { data: parsed, raw: stored });
+          const parsed = filterBySchoolStrict(JSON.parse(stored), key);
+          staffCache.set(key, { data: parsed, raw: JSON.stringify(parsed) });
         }
       } catch {}
     }
 
     try {
-      const response = await fetch(`/api/teachers?schoolId=${schoolId || 'all'}`);
+      const response = await fetch(`/api/teachers?schoolId=${encodeURIComponent(key)}`);
       if (!response.ok) {
         return staffCache.get(key)?.data || [];
       }
       const data = await response.json();
       if (data.success && Array.isArray(data.teachers)) {
-        const rawStr = JSON.stringify(data.teachers);
-        staffCache.set(key, { data: data.teachers, raw: rawStr });
+        const strictList = filterBySchoolStrict(data.teachers, key);
+        const rawStr = JSON.stringify(strictList);
+        staffCache.set(key, { data: strictList, raw: rawStr });
         safeStorage.setItem(`s6_cache_teachers_${key}`, rawStr);
-        return data.teachers;
+        return strictList;
       }
     } catch (e) {
       console.warn('Error fetching teachers, using cached fallback:', e);
@@ -57,15 +78,16 @@ export const staffService = {
   },
 
   getCachedTeachers: (schoolId?: string): any[] => {
-    const key = schoolId || 'all';
+    const key = resolveTeacherQueryKey(schoolId);
+    if (!key) return [];
     if (staffCache.has(key)) {
       return staffCache.get(key)!.data;
     }
     try {
       const stored = safeStorage.getItem(`s6_cache_teachers_${key}`);
       if (stored) {
-        const parsed = JSON.parse(stored);
-        staffCache.set(key, { data: parsed, raw: stored });
+        const parsed = filterBySchoolStrict(JSON.parse(stored), key);
+        staffCache.set(key, { data: parsed, raw: JSON.stringify(parsed) });
         return parsed;
       }
     } catch {}

@@ -42,7 +42,7 @@ import { getPrimaryUserSession } from '../lib/deviceSessionVault';
 import { realtimeManager } from '../lib/realtimeManager';
 import { printAttendanceReport } from '../utils/attendancePrint';
 import { normalizeArabicText, normalizeGradeName } from '../utils/studentUtils';
-import { extractSectionLetter } from '../utils/gradeMatcher';
+import { extractSectionLetter, isStrictSchoolMatch } from '../utils/gradeMatcher';
 import { BerqCharacter } from './BerqCharacterManager';
 
 interface TeacherAttendanceTabProps {
@@ -112,14 +112,34 @@ export const resolveTeacherIdentity = (
   internalTeacherData?: any,
   schoolId?: string
 ) => {
-  let matched: any = { ...(teacherData || {}), ...(internalTeacherData || {}) };
+  const primary = getPrimaryUserSession();
+  const activeRole = String(primary?.role || safeStorage.getItem("bayraq_user_role") || '').trim().toLowerCase();
+  if (activeRole && activeRole !== "teacher") {
+    return {
+      teacher: null,
+      name: '',
+      subject: ''
+    };
+  }
 
-  // 1. Check cached teacher data (persisted across sessions and iOS memory purges)
+  const matchesActiveSchool = (candidateSchoolId?: string) => {
+    if (!schoolId || !candidateSchoolId) return true;
+    return isStrictSchoolMatch(candidateSchoolId, schoolId);
+  };
+
+  let matched: any = {
+    ...(teacherData && matchesActiveSchool(teacherData.schoolId) ? teacherData : {}),
+    ...(internalTeacherData && matchesActiveSchool(internalTeacherData.schoolId) ? internalTeacherData : {})
+  };
+
+  // 1. Check cached teacher data (only if role is teacher and school matches)
   try {
     const cachedTchRaw = safeStorage.getItem("s6_cached_teacher_data");
     if (cachedTchRaw) {
       const parsed = JSON.parse(cachedTchRaw);
-      if (parsed) matched = { ...parsed, ...matched };
+      if (parsed && matchesActiveSchool(parsed.schoolId)) {
+        matched = { ...parsed, ...matched };
+      }
     }
   } catch {}
 
@@ -128,7 +148,7 @@ export const resolveTeacherIdentity = (
     const authUserRaw = safeStorage.getItem("bayraq_custom_auth_user") || localStorage.getItem("bayraq_custom_auth_user");
     if (authUserRaw) {
       const parsed = JSON.parse(authUserRaw);
-      if (parsed && (parsed.role === "teacher" || parsed.role === "TEACHER")) {
+      if (parsed && String(parsed.role || '').toLowerCase() === "teacher" && matchesActiveSchool(parsed.schoolId)) {
         matched = { ...parsed, ...matched };
       }
     }
@@ -136,12 +156,12 @@ export const resolveTeacherIdentity = (
 
   // 3. Check primary device session vault
   try {
-    const primary = getPrimaryUserSession();
-    if (primary && primary.role === "teacher") {
+    if (primary && primary.role === "teacher" && matchesActiveSchool(primary.schoolId)) {
       matched = {
         name: primary.teacherName || primary.studentName,
         code: primary.code,
         id: primary.teacherId || primary.code,
+        schoolId: primary.schoolId,
         subject: primary.subject || primary.specialization,
         specialization: primary.specialization || primary.subject,
         ...matched
@@ -154,7 +174,7 @@ export const resolveTeacherIdentity = (
     const profRaw = safeStorage.getItem("bayraq_cached_user_profile");
     if (profRaw) {
       const prof = JSON.parse(profRaw);
-      if (prof && (prof.role === "teacher" || prof.role === "TEACHER")) {
+      if (prof && String(prof.role || '').toLowerCase() === "teacher" && matchesActiveSchool(prof.schoolId)) {
         matched = { ...prof, ...matched };
       }
     }
@@ -162,7 +182,7 @@ export const resolveTeacherIdentity = (
 
   // 5. Look up in staffService cached teachers for this school
   try {
-    const cachedTeachers = staffService.getCachedTeachers(schoolId);
+    const cachedTeachers = schoolId ? staffService.getCachedTeachers(schoolId) : [];
     if (Array.isArray(cachedTeachers) && cachedTeachers.length > 0) {
       const targetId = matched?.id || '';
       const targetCode = String(matched?.code || '').trim().toUpperCase();
@@ -170,9 +190,10 @@ export const resolveTeacherIdentity = (
 
       const found = cachedTeachers.find(t => {
         if (!t) return false;
+        if (schoolId && t.schoolId && !isStrictSchoolMatch(t.schoolId, schoolId)) return false;
         if (targetId && t.id === targetId) return true;
         if (targetCode && String(t.code || '').trim().toUpperCase() === targetCode) return true;
-        if (targetName && t.name && (t.name.trim() === targetName || targetName.includes(t.name.trim()))) return true;
+        if (targetName && t.name && t.name.trim() === targetName) return true;
         if (targetCode && t.classCodes) {
           const codes = typeof t.classCodes === 'object' ? Object.values(t.classCodes) : [];
           if (codes.some((c: any) => String(c).trim().toUpperCase() === targetCode)) return true;
@@ -202,7 +223,7 @@ export const resolveTeacherIdentity = (
   }
 
   return {
-    teacher: matched,
+    teacher: Object.keys(matched).length > 0 ? matched : null,
     name: resolvedName,
     subject: resolvedSubject
   };
@@ -225,14 +246,8 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
       return initialAcademicLists;
     }
     try {
-      const keys = [
-        schoolId ? `s6_cache_lists_${schoolId}` : null,
-        's6_cache_lists_school1',
-        's6_cache_lists_all',
-        's6_cache_lists_school_awail_ghamas'
-      ].filter(Boolean) as string[];
-      for (const k of keys) {
-        const stored = safeStorage.getItem(k);
+      if (schoolId) {
+        const stored = safeStorage.getItem(`s6_cache_lists_${schoolId}`);
         if (stored) {
           const parsed = JSON.parse(stored);
           if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -247,14 +262,8 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
       return initialStudents;
     }
     try {
-      const keys = [
-        schoolId ? `s6_cache_students_${schoolId}` : null,
-        's6_cache_students_school1',
-        's6_cache_students_all',
-        's6_cache_students_school_awail_ghamas'
-      ].filter(Boolean) as string[];
-      for (const k of keys) {
-        const stored = safeStorage.getItem(k);
+      if (schoolId) {
+        const stored = safeStorage.getItem(`s6_cache_students_${schoolId}`);
         if (stored) {
           const parsed = JSON.parse(stored);
           if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -420,19 +429,23 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
 
       const fresh = teachersList.find(t => {
         if (!t) return false;
+        if (schoolId && t.schoolId && !isStrictSchoolMatch(t.schoolId, schoolId)) return false;
         if (targetTeacherId && t.id === targetTeacherId) return true;
         if (targetCode && String(t.code || '').trim().toUpperCase() === targetCode) return true;
         if (targetCode && t.classCodes) {
           const codes = typeof t.classCodes === 'object' ? Object.values(t.classCodes) : [];
           if (codes.some((c: any) => String(c).trim().toUpperCase() === targetCode)) return true;
         }
-        if (targetName && t.name && (t.name.trim() === targetName || targetName.includes(t.name.trim()))) return true;
+        if (targetName && t.name && t.name.trim() === targetName) return true;
         return false;
       });
       if (fresh) {
         setInternalTeacherData((prev: any) => {
           const merged = { ...prev, ...fresh, classes: fresh.classes || [] };
-          try { safeStorage.setItem("s6_cached_teacher_data", JSON.stringify(merged)); } catch {}
+          const activeRole = String(getPrimaryUserSession()?.role || safeStorage.getItem("bayraq_user_role") || '').trim().toLowerCase();
+          if (activeRole === 'teacher') {
+            try { safeStorage.setItem("s6_cached_teacher_data", JSON.stringify(merged)); } catch {}
+          }
           return merged;
         });
       }
@@ -804,14 +817,18 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
 
   // 1. Subscribe to students and academic lists via PostgreSQL / REST backend
   useEffect(() => {
-    const unsubStudents = academicService.subscribeToStudents(schoolId || 'school1', (students) => {
+    if (!schoolId) {
+      setIsLoading(false);
+      return;
+    }
+    const unsubStudents = academicService.subscribeToStudents(schoolId, (students) => {
       if (Array.isArray(students) && students.length > 0) {
         setAllStudents(students);
       }
       setIsLoading(false);
     });
 
-    const unsubLists = academicService.subscribeToLists(schoolId || 'school1', (lists) => {
+    const unsubLists = academicService.subscribeToLists(schoolId, (lists) => {
       if (Array.isArray(lists) && lists.length > 0) {
         setAcademicLists(lists);
       }
@@ -1077,17 +1094,9 @@ export const TeacherAttendanceTab: React.FC<TeacherAttendanceTabProps> = ({
       }
 
       try {
-        const cacheKeys = [
-          schoolId ? `s6_cache_students_${schoolId}` : null,
-          "s6_cache_students_school1",
-          "s6_cache_students_all",
-          "s6_cache_students_school_awail_ghamas",
-          "s6_academic_students"
-        ].filter(Boolean) as string[];
-
-        cacheKeys.forEach(k => {
-          safeStorage.setItem(k, JSON.stringify(allStudents));
-        });
+        if (schoolId) {
+          safeStorage.setItem(`s6_cache_students_${schoolId}`, JSON.stringify(allStudents));
+        }
       } catch {}
 
       showToast(`تم التزامن الشامل وبث سجل الحضور لـ (${syncedCount}) طالب مع الإدارة وبوابة ولي الأمر بنجاح! ⚡`, "success");

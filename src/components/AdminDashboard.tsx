@@ -91,7 +91,7 @@ interface AdminDashboardProps {
   adminBranch: 'boys' | 'girls';
   onBack: () => void;
   selectedSchoolId: string | null;
-  onSendMessage?: (message: string, targetGrades: string[], duration: number) => void;
+  onSendMessage?: (message: string, targetGrades: string[], duration: number, targetSection?: string, targetSections?: string[], audioUrl?: string, targetRoles?: string[], imageUrl?: string, broadcastId?: string) => void;
   onUpdateMessage?: (broadcastId: string, newMessage: string) => void;
 }
 
@@ -1240,7 +1240,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
     );
     return () => unsub();
-  }, [auth.currentUser]);
+  }, [auth.currentUser?.uid]);
 
   const [pendingSupportCount, setPendingSupportCount] = useState<number>(0);
   const [pendingIdeabankCount, setPendingIdeabankCount] = useState<number>(0);
@@ -1331,7 +1331,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
     );
     return () => unsub();
-  }, [auth.currentUser]);
+  }, [auth.currentUser?.uid]);
 
   useEffect(() => {
     if (!db || !auth.currentUser) return;
@@ -1352,7 +1352,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
     );
     return () => unsub();
-  }, [auth.currentUser, checkUnreadIdeaBank]);
+  }, [auth.currentUser?.uid, checkUnreadIdeaBank]);
   
   const { 
     saveList: handleSaveList, 
@@ -3070,9 +3070,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <BroadcastSection 
                 schoolId={selectedSchoolId || undefined}
                 savedLists={activeSavedLists || savedLists}
-                onSendMessage={(msg, targetGrades, duration, targetSection, targetSections, audioUrl, targetRoles) => {
+                onSendMessage={(msg, targetGrades, duration, targetSection, targetSections, audioUrl, targetRoles, imageUrl, broadcastId) => {
                   if (onSendMessage) {
-                    (onSendMessage as any)(msg, targetGrades, duration, targetSection, targetSections, audioUrl, targetRoles);
+                    (onSendMessage as any)(msg, targetGrades, duration, targetSection, targetSections, audioUrl, targetRoles, imageUrl, broadcastId);
                   }
                   const targetText = targetSection && targetSection !== 'ALL'
                     ? `لشعبة (${targetSection})`

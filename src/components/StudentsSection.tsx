@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Users, Search, CheckCircle2, GraduationCap, ArrowRight, Save, Printer, FileSpreadsheet, Send, Plus, X, RotateCcw, Trash2, Layout,
-  DollarSign, CreditCard, TrendingUp, Star, BookOpen, Award, Camera, Filter, Share2, Archive, FolderOpen, Settings, FileText
+  DollarSign, CreditCard, TrendingUp, Star, BookOpen, Award, Camera, Filter, Share2, Archive, FolderOpen, Settings, FileText,
+  ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { collection, query, where, getDocs, updateDoc, doc, writeBatch } from '../lib/firebase';
 import { db } from '../lib/firebase';
@@ -100,6 +101,77 @@ export const StudentsSection: React.FC<StudentsSectionProps> = ({
 }) => {
   const fileInputRefs = useRef<{ [key: string]: HTMLInputElement | null }>({});
   const controlRoomRef = useRef<HTMLDivElement | null>(null);
+  const gradesTableScrollRef = useRef<HTMLDivElement | null>(null);
+  const dragPanRef = useRef<{ active: boolean; startX: number; scrollLeft: number; moved: boolean }>({
+    active: false,
+    startX: 0,
+    scrollLeft: 0,
+    moved: false,
+  });
+
+  const scrollGradesTable = (direction: 'right' | 'left') => {
+    const el = gradesTableScrollRef.current;
+    if (!el) return;
+    const step = Math.max(220, Math.round(el.clientWidth * 0.45));
+    el.scrollBy({
+      left: direction === 'left' ? -step : step,
+      behavior: 'smooth',
+    });
+  };
+
+  const handleGradesWheel = (e: React.WheelEvent<HTMLDivElement>, forceHorizontal = false) => {
+    const el = gradesTableScrollRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+    if (forceHorizontal || e.shiftKey) {
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        if (e.deltaX !== 0) {
+          e.preventDefault();
+          el.scrollLeft += e.deltaX;
+        }
+      } else if (e.deltaY !== 0) {
+        e.preventDefault();
+        const isRtl = getComputedStyle(el).direction === 'rtl';
+        el.scrollLeft += isRtl ? -e.deltaY : e.deltaY;
+      }
+    }
+  };
+
+  const handleGradesMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('input, button, a, select, textarea')) return;
+    const el = gradesTableScrollRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth) return;
+    dragPanRef.current = {
+      active: true,
+      startX: e.clientX,
+      scrollLeft: el.scrollLeft,
+      moved: false,
+    };
+  };
+
+  const handleGradesMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!dragPanRef.current.active) return;
+    const el = gradesTableScrollRef.current;
+    if (!el) return;
+    const dx = e.clientX - dragPanRef.current.startX;
+    if (Math.abs(dx) > 4) dragPanRef.current.moved = true;
+    el.scrollLeft = dragPanRef.current.scrollLeft - dx;
+  };
+
+  const handleGradesMouseUpOrLeave = () => {
+    dragPanRef.current.active = false;
+  };
+
+  const focusGradeCell = (rowIdx: number, colIdx: number) => {
+    const target = gradesTableScrollRef.current?.querySelector<HTMLInputElement>(
+      `input[data-grade-row="${rowIdx}"][data-grade-col="${colIdx}"]`
+    );
+    if (target) {
+      target.focus();
+      target.select();
+    }
+  };
   
   const handlePhotoUpload = (studentCode: string, listId: string, file: File) => {
     if (!file) return;
@@ -250,7 +322,8 @@ export const StudentsSection: React.FC<StudentsSectionProps> = ({
 
   const exportToDigitalList = () => {
     if (!selectedList) return;
-    const subjects = getSubjectsForGrade(selectedList.students[0]?.grade || '', selectedList.removedSubjects || [], subjectMapping);
+    const listGrade = selectedList.students[0]?.grade || selectedList.grade || selectedList.name || '';
+    const subjects = getSubjectsForGrade(listGrade, selectedList.removedSubjects || [], subjectMapping);
     const periodName = periods.find(p => p.id === selectedPeriod)?.name;
     
     // Prepare data for real Excel export
@@ -275,7 +348,8 @@ export const StudentsSection: React.FC<StudentsSectionProps> = ({
 
   const printGrades = () => {
     if (!selectedList) return;
-    const subjects = getSubjectsForGrade(selectedList.students[0]?.grade || '', selectedList.removedSubjects || [], subjectMapping);
+    const listGrade = selectedList.students[0]?.grade || selectedList.grade || selectedList.name || '';
+    const subjects = getSubjectsForGrade(listGrade, selectedList.removedSubjects || [], subjectMapping);
     const periodName = periods.find(p => p.id === selectedPeriod)?.name;
     
     const html = `
@@ -346,36 +420,83 @@ export const StudentsSection: React.FC<StudentsSectionProps> = ({
   };
 
 
-  const removeSubject = (subjectId: string, e: React.MouseEvent) => {
+  const removeSubject = async (subjectId: string, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    
-    const allPossibleSubjects = getSubjectsForGrade(selectedList.students[0]?.grade || '', [], subjectMapping);
-    const subjectName = allPossibleSubjects.find(s => s.id === subjectId)?.name || 'المادة';
-    
-    setSelectedList((prev: any) => {
-      const currentRemoved = prev.removedSubjects || [];
-      if (currentRemoved.includes(subjectId)) return prev;
-      return {
-        ...prev,
-        removedSubjects: [...currentRemoved, subjectId]
-      };
-    });
-    showToast(`تم إخفاء مادة ${subjectName} مؤقتاً`);
+    if (!selectedList) return;
+
+    const listGrade = selectedList.students[0]?.grade || selectedList.grade || selectedList.name || '';
+    const allPossibleSubjects = getSubjectsForGrade(listGrade, [], subjectMapping);
+    const subjectObj = allPossibleSubjects.find(s => s.id === subjectId);
+    const subjectName = subjectObj?.name || 'المادة';
+
+    const currentRemoved = Array.isArray(selectedList.removedSubjects) ? selectedList.removedSubjects : [];
+    const idsToAdd: string[] = [subjectId];
+    if (/حاسوب/.test(subjectName) && !idsToAdd.includes('computer')) idsToAdd.push('computer');
+    if (/فرنس/.test(subjectName) && !idsToAdd.includes('french')) idsToAdd.push('french');
+
+    const nextRemoved = Array.from(new Set([...currentRemoved, ...idsToAdd]));
+    if (nextRemoved.length === currentRemoved.length) return;
+
+    const updatedList = {
+      ...selectedList,
+      removedSubjects: nextRemoved
+    };
+
+    setSelectedList(updatedList);
+    setSavedLists(prev => prev.map(l => l.id === updatedList.id ? updatedList : l));
+
+    try {
+      if (onUpdateList) {
+        await onUpdateList(updatedList);
+      } else if (schoolId || selectedList.schoolId) {
+        await academicService.saveList(selectedList.schoolId || schoolId || '', updatedList);
+      }
+      showToast(`تم حذف مادة ${subjectName} وحفظ التغيير بنجاح`, 'success');
+    } catch (err) {
+      console.error('Failed to persist removed subject:', err);
+      showToast(`تم إخفاء مادة ${subjectName} محلياً، اضغط حفظ لتأكيد المزامنة`, 'error');
+    }
   };
 
-  const restoreSubject = (subjectId: string, e: React.MouseEvent) => {
+  const restoreSubject = async (subjectId: string, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    
-    const allPossibleSubjects = getSubjectsForGrade(selectedList.students[0]?.grade || '', [], subjectMapping);
+    if (!selectedList) return;
+
+    const listGrade = selectedList.students[0]?.grade || selectedList.grade || selectedList.name || '';
+    const allPossibleSubjects = getSubjectsForGrade(listGrade, [], subjectMapping);
     const subjectName = allPossibleSubjects.find(s => s.id === subjectId)?.name || 'المادة';
-    
-    setSelectedList((prev: any) => ({
-      ...prev,
-      removedSubjects: (prev.removedSubjects || []).filter((id: string) => id !== subjectId)
-    }));
-    showToast(`تمت استعادة مادة ${subjectName}`);
+
+    const idsToRemove = new Set<string>([subjectId]);
+    if (subjectId === 'computer' || /حاسوب/.test(subjectName)) {
+      idsToRemove.add('computer');
+      allPossibleSubjects.filter(s => /حاسوب/.test(s.name || '')).forEach(s => idsToRemove.add(s.id));
+    }
+    if (subjectId === 'french' || /فرنس/.test(subjectName)) {
+      idsToRemove.add('french');
+      allPossibleSubjects.filter(s => /فرنس/.test(s.name || '')).forEach(s => idsToRemove.add(s.id));
+    }
+
+    const updatedList = {
+      ...selectedList,
+      removedSubjects: (selectedList.removedSubjects || []).filter((id: string) => !idsToRemove.has(id))
+    };
+
+    setSelectedList(updatedList);
+    setSavedLists(prev => prev.map(l => l.id === updatedList.id ? updatedList : l));
+
+    try {
+      if (onUpdateList) {
+        await onUpdateList(updatedList);
+      } else if (schoolId || selectedList.schoolId) {
+        await academicService.saveList(selectedList.schoolId || schoolId || '', updatedList);
+      }
+      showToast(`تمت استعادة مادة ${subjectName} وحفظ التغيير`, 'success');
+    } catch (err) {
+      console.error('Failed to persist restored subject:', err);
+      showToast(`تمت استعادة مادة ${subjectName} محلياً`);
+    }
   };
 
   const handleUpdateGrade = (studentId: string, subjectId: string, value: any) => {
@@ -449,14 +570,20 @@ export const StudentsSection: React.FC<StudentsSectionProps> = ({
   };
 
   const saveBatchChanges = async () => {
+    if (!selectedList) return;
     try {
+      const listToSync = {
+        ...selectedList,
+        lastSyncedPeriod: selectedPeriod
+      };
       if (onUpdateList) {
-        // Ensure the list has its schoolId explicitly for the service
-        await onUpdateList(selectedList);
-        await syncWithParents();
-        showToast('تم حفظ التعديلات والمزامنة بنجاح', 'success');
+        await onUpdateList(listToSync);
+        setSelectedList(listToSync);
+        setSavedLists(prev => prev.map(l => l.id === listToSync.id ? listToSync : l));
+        const periodName = periods.find(p => p.id === selectedPeriod)?.name || 'غير محدد';
+        showToast(`تم حفظ ومزامنة درجات (${periodName}) بنجاح`, 'success');
       } else {
-        setSavedLists(prev => prev.map(l => l.id === selectedList.id ? selectedList : l));
+        setSavedLists(prev => prev.map(l => l.id === listToSync.id ? listToSync : l));
         await syncWithParents();
         showToast('تم حفظ التغييرات والمزامنة');
       }
@@ -1852,7 +1979,8 @@ export const StudentsSection: React.FC<StudentsSectionProps> = ({
   }
 
   if (selectedList) {
-    const subjects = getSubjectsForGrade(selectedList.students[0]?.grade || '', selectedList.removedSubjects || [], subjectMapping);
+    const effectiveListGrade = selectedList.students[0]?.grade || selectedList.grade || selectedList.name || '';
+    const subjects = getSubjectsForGrade(effectiveListGrade, selectedList.removedSubjects || [], subjectMapping);
     
     return (
       <div className="space-y-4 animate-in fade-in slide-in-from-left-4 duration-300 -mx-3 sm:mx-0 w-[calc(100%+1.5rem)] sm:w-full">
@@ -1969,14 +2097,16 @@ export const StudentsSection: React.FC<StudentsSectionProps> = ({
             <div className="flex items-center gap-2 p-2.5 bg-rose-500/10 rounded-xl border border-rose-500/20 text-rose-300 text-xs">
               <span className="font-black shrink-0 text-[10px]">مواد محذوفة:</span>
               <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
-                {selectedList.removedSubjects.map((subId: string) => {
-                  const subName = getSubjectsForGrade(selectedList.students[0]?.grade || '', [], subjectMapping).find(s => s.id === subId)?.name;
+                {Array.from(new Set(selectedList.removedSubjects as string[])).map((subId: string) => {
+                  const matchedSub = getSubjectsForGrade(effectiveListGrade, [], subjectMapping).find(s => s.id === subId);
+                  if (!matchedSub && (subId === 'computer' || subId === 'french')) return null;
+                  const subName = matchedSub?.name || (subId === 'computer' ? 'الحاسوب' : subId === 'french' ? 'اللغة الفرنسية' : subId);
                   return (
                     <button
                       key={subId}
                       type="button"
                       onClick={(e) => restoreSubject(subId, e)}
-                      className="flex items-center gap-1.5 px-2.5 py-1 bg-rose-500/20 text-rose-200 rounded-lg text-[10px] font-black hover:bg-rose-500 hover:text-white transition-all border border-rose-500/30 whitespace-nowrap"
+                      className="flex items-center gap-1.5 px-2.5 py-1 bg-rose-500/20 text-rose-200 rounded-lg text-[10px] font-black hover:bg-rose-500 hover:text-white transition-all border border-rose-500/30 whitespace-nowrap cursor-pointer"
                     >
                       <RotateCcw size={10} />
                       {subName}
@@ -1988,30 +2118,70 @@ export const StudentsSection: React.FC<StudentsSectionProps> = ({
           )}
         </div>
 
-        {/* Grades Table - Edge-to-Edge Slim Rows */}
+        {/* Grades Table - Edge-to-Edge Slim Rows with Desktop Scroll Controls & Sticky Student Column */}
         <div className="bg-[#0b1226]/95 border-y sm:border border-white/10 sm:rounded-2xl overflow-hidden shadow-2xl">
-          <div className="overflow-x-auto no-scrollbar">
+          {/* Desktop & Mouse Quick Horizontal Navigation Bar */}
+          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-white/[0.03] border-b border-white/10">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => scrollGradesTable('right')}
+                className="h-8 px-2.5 rounded-lg bg-white/5 hover:bg-blue-500/20 text-white/70 hover:text-white border border-white/10 hover:border-blue-400/40 flex items-center gap-1 text-[11px] font-black transition-all cursor-pointer"
+                title="تمرير الجدول لليمين"
+              >
+                <ChevronRight size={14} />
+                <span className="hidden sm:inline">يمين</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollGradesTable('left')}
+                className="h-8 px-2.5 rounded-lg bg-white/5 hover:bg-blue-500/20 text-white/70 hover:text-white border border-white/10 hover:border-blue-400/40 flex items-center gap-1 text-[11px] font-black transition-all cursor-pointer"
+                title="تمرير الجدول لليسار"
+              >
+                <span className="hidden sm:inline">يسار</span>
+                <ChevronLeft size={14} />
+              </button>
+            </div>
+            <span className="hidden md:inline-flex items-center gap-1.5 text-[10px] font-bold text-white/40">
+              <span>تلميح الحاسوب: اسحب الجدول بالماوس، أو مرّر العجلة على أسماء المواد، أو تنقل بـ Enter و Tab</span>
+            </span>
+          </div>
+
+          <div
+            ref={gradesTableScrollRef}
+            onWheel={(e) => handleGradesWheel(e, false)}
+            onMouseDown={handleGradesMouseDown}
+            onMouseMove={handleGradesMouseMove}
+            onMouseUp={handleGradesMouseUpOrLeave}
+            onMouseLeave={handleGradesMouseUpOrLeave}
+            className="overflow-x-auto grades-scrollbar-desktop cursor-grab active:cursor-grabbing"
+          >
             <table className="w-full text-center border-collapse">
-              <thead>
-                <tr className="bg-white/5 border-b border-white/10 text-[10px] font-black text-white/70">
-                  <th className="px-3 py-3 text-right whitespace-nowrap">اسم الطالب</th>
-                  {subjects.map(sub => (
-                    <th key={sub.id} className="px-1.5 py-3 whitespace-nowrap min-w-[54px]">
-                      <div className="flex flex-col items-center gap-0.5">
-                        <span className="text-[11px] text-white/90">{sub.name}</span>
-                        {(sub.id === 'computer' || sub.id === 'french') && (
-                          <button 
-                            type="button"
-                            onClick={(e) => removeSubject(sub.id, e)}
-                            className="text-[9px] text-rose-400 hover:text-white hover:bg-rose-500 p-0.5 rounded transition-all"
-                            title="إخفاء المادة"
-                          >
-                            <X size={10} />
-                          </button>
-                        )}
-                      </div>
-                    </th>
-                  ))}
+              <thead onWheel={(e) => handleGradesWheel(e, true)}>
+                <tr className="bg-[#121c38] border-b border-white/10 text-[10px] font-black text-white/70">
+                  <th className="sticky right-0 z-30 bg-[#121c38] px-3 py-3 text-right whitespace-nowrap border-l border-white/10 shadow-[-6px_0_12px_rgba(0,0,0,0.35)]">
+                    اسم الطالب
+                  </th>
+                  {subjects.map(sub => {
+                    const isOptionalDeletable = sub.id === 'computer' || sub.id === 'french' || /حاسوب|فرنس/.test(sub.name || '');
+                    return (
+                      <th key={sub.id} className="px-1.5 lg:px-1 py-3 whitespace-nowrap min-w-[54px] lg:min-w-[48px]">
+                        <div className="flex flex-col items-center gap-0.5">
+                          <span className="text-[11px] text-white/90">{sub.name}</span>
+                          {isOptionalDeletable && (
+                            <button 
+                              type="button"
+                              onClick={(e) => removeSubject(sub.id, e)}
+                              className="text-[9px] text-rose-400 hover:text-white hover:bg-rose-500 p-0.5 rounded transition-all cursor-pointer"
+                              title={`حذف / إخفاء مادة ${sub.name}`}
+                            >
+                              <X size={10} />
+                            </button>
+                          )}
+                        </div>
+                      </th>
+                    );
+                  })}
                   <th className="px-3 py-3 whitespace-nowrap text-amber-400 w-16">التميز</th>
                 </tr>
               </thead>
@@ -2034,9 +2204,9 @@ export const StudentsSection: React.FC<StudentsSectionProps> = ({
                             : ''
                         }`}
                       >
-                        {/* Student Name and Delete */}
-                        <td className="px-3 py-2 text-right">
-                          <div className="flex items-center gap-2">
+                        {/* Sticky Student Name and Delete */}
+                        <td className="sticky right-0 z-20 bg-[#0b1226] group-hover:bg-[#131d38] px-2.5 sm:px-3 py-2 text-right border-l border-white/10 shadow-[-6px_0_12px_rgba(0,0,0,0.35)] transition-colors">
+                          <div className="flex items-center gap-1.5 sm:gap-2">
                             <span className="text-white/30 font-mono text-[10px] w-4 text-center shrink-0">{idx + 1}</span>
                             <button 
                               onClick={(e) => {
@@ -2048,19 +2218,19 @@ export const StudentsSection: React.FC<StudentsSectionProps> = ({
                                   student: stu 
                                 });
                               }}
-                              className="w-6 h-6 flex items-center justify-center text-rose-400/40 hover:text-white bg-rose-500/5 hover:bg-rose-600 rounded-md transition-all shrink-0"
+                              className="w-6 h-6 flex items-center justify-center text-rose-400/40 hover:text-white bg-rose-500/5 hover:bg-rose-600 rounded-md transition-all shrink-0 cursor-pointer"
                               title="حذف الطالب"
                             >
                               <Trash2 size={12} />
                             </button>
-                            <span className="text-white text-xs font-black group-hover:text-amber-300 transition-colors truncate max-w-[180px]">
+                            <span className="text-white text-xs font-black group-hover:text-amber-300 transition-colors truncate max-w-[120px] sm:max-w-[180px]">
                               {stu.name}
                             </span>
                           </div>
                         </td>
 
                         {/* Subject Grade Inputs */}
-                        {subjects.map(sub => {
+                        {subjects.map((sub, subIdx) => {
                           const currentVal = periodGrades[sub.id];
                           const numVal = currentVal !== undefined && currentVal !== '' ? Number(currentVal) : null;
                           const isFailed = numVal !== null && numVal < 50;
@@ -2071,7 +2241,27 @@ export const StudentsSection: React.FC<StudentsSectionProps> = ({
                                 type="number"
                                 min="0"
                                 max="100"
+                                data-grade-row={idx}
+                                data-grade-col={subIdx}
                                 value={currentVal ?? ''}
+                                onFocus={(e) => {
+                                  e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === 'ArrowDown') {
+                                    e.preventDefault();
+                                    focusGradeCell(idx + 1, subIdx);
+                                  } else if (e.key === 'ArrowUp') {
+                                    e.preventDefault();
+                                    focusGradeCell(Math.max(0, idx - 1), subIdx);
+                                  } else if (e.key === 'ArrowLeft' && e.ctrlKey) {
+                                    e.preventDefault();
+                                    focusGradeCell(idx, Math.min(subjects.length - 1, subIdx + 1));
+                                  } else if (e.key === 'ArrowRight' && e.ctrlKey) {
+                                    e.preventDefault();
+                                    focusGradeCell(idx, Math.max(0, subIdx - 1));
+                                  }
+                                }}
                                 onChange={(e) => {
                                   const raw = e.target.value;
                                   if (raw === '') {
@@ -2081,7 +2271,7 @@ export const StudentsSection: React.FC<StudentsSectionProps> = ({
                                     handleUpdateGrade(stu.student, sub.id, val);
                                   }
                                 }}
-                                className={`w-12 h-8 rounded-lg text-center text-xs font-black font-mono outline-none border transition-all ${
+                                className={`w-12 lg:w-11 xl:w-12 h-8 rounded-lg text-center text-xs font-black font-mono outline-none border transition-all ${
                                   numVal === null
                                     ? 'bg-black/30 border-white/10 text-white/40 focus:border-blue-400 focus:bg-black/60'
                                     : isFailed
@@ -2213,6 +2403,8 @@ export const StudentsSection: React.FC<StudentsSectionProps> = ({
                 </div>
                 <SubjectManager 
                   showToast={showToast} 
+                  initialStage={getStageKey(effectiveListGrade)}
+                  initialGrade={effectiveListGrade}
                   onClose={() => setShowSubjectManager(false)}
                 />
               </motion.div>

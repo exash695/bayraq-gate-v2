@@ -84,9 +84,12 @@ export function getPrimaryUserSession(): PrimaryUserSession | null {
  */
 export function savePrimaryUserSession(session: Partial<PrimaryUserSession> & { role: any; code: string; schoolId: string }): void {
   try {
+    const rawSchool = (session.schoolId && session.schoolId !== "general" && session.schoolId !== "academy" ? session.schoolId : "").replace(/-(boys|girls)$/i, '').trim();
+    const canonicalSchool = (rawSchool === "school_awail_ghamas" || rawSchool === "ghamas_awail") ? "school1" : rawSchool;
+
     const fullSession: PrimaryUserSession = {
       role: session.role,
-      schoolId: (session.schoolId && session.schoolId !== "general" ? session.schoolId : "").replace(/-(boys|girls)$/i, ''),
+      schoolId: canonicalSchool,
       schoolName: session.schoolName,
       code: session.code.trim().toUpperCase(),
       studentName: session.studentName || session.teacherName || session.code,
@@ -96,11 +99,11 @@ export function savePrimaryUserSession(session: Partial<PrimaryUserSession> & { 
       section: session.section,
       gender: session.gender,
       token: session.token,
-      teacherId: session.teacherId,
-      teacherName: session.teacherName || session.studentName,
-      subject: session.subject || session.specialization,
-      specialization: session.specialization || session.subject,
-      classes: session.classes,
+      teacherId: session.role === "teacher" ? session.teacherId : undefined,
+      teacherName: session.role === "teacher" ? (session.teacherName || session.studentName) : undefined,
+      subject: session.role === "teacher" ? (session.subject || session.specialization) : undefined,
+      specialization: session.role === "teacher" ? (session.specialization || session.subject) : undefined,
+      classes: session.role === "teacher" ? session.classes : undefined,
       lastActive: Date.now()
     };
 
@@ -109,6 +112,17 @@ export function savePrimaryUserSession(session: Partial<PrimaryUserSession> & { 
     localStorage.setItem(SELECTED_SCHOOL_KEY, fullSession.schoolId);
     localStorage.setItem(IS_VERIFIED_KEY, "true");
     localStorage.setItem(LOGGED_OUT_KEY, "false");
+    localStorage.setItem("s6_portalType", fullSession.role);
+
+    if (fullSession.role !== "teacher") {
+      localStorage.removeItem("s6_cached_teacher_data");
+      localStorage.removeItem("s6_target_tab");
+      localStorage.removeItem("s6_target_control_tab");
+      localStorage.removeItem("s6_target_ai_tool");
+    } else {
+      localStorage.removeItem("s6_target_parent_tab");
+      localStorage.removeItem("s6_selected_student_grade");
+    }
 
     // تحديد القسم الافتراضي الدائم حسب الدور
     let defaultSection = "hub";
@@ -134,6 +148,7 @@ export function savePrimaryUserSession(session: Partial<PrimaryUserSession> & { 
       specialization: fullSession.specialization,
       role: fullSession.role,
       schoolId: fullSession.schoolId,
+      schoolName: fullSession.schoolName,
       grade: fullSession.grade,
       section: fullSession.section,
       gender: fullSession.gender,
@@ -152,6 +167,16 @@ export function savePrimaryUserSession(session: Partial<PrimaryUserSession> & { 
         ss.setItem(LOGGED_OUT_KEY, "false");
         ss.setItem(ACTIVE_SECTION_KEY, defaultSection);
         ss.setItem(VERIFIED_INFO_KEY, JSON.stringify(infoPayload));
+        ss.setItem("s6_portalType", fullSession.role);
+        if (fullSession.role !== "teacher") {
+          ss.removeItem("s6_cached_teacher_data");
+          ss.removeItem("s6_target_tab");
+          ss.removeItem("s6_target_control_tab");
+          ss.removeItem("s6_target_ai_tool");
+        } else {
+          ss.removeItem("s6_target_parent_tab");
+          ss.removeItem("s6_selected_student_grade");
+        }
       }
     } catch {}
 
@@ -167,15 +192,34 @@ export function clearPrimaryUserSession(): void {
   try {
     localStorage.setItem(LOGGED_OUT_KEY, "true");
     localStorage.setItem(ACTIVE_SECTION_KEY, "mayadeen");
-    localStorage.removeItem(VAULT_KEY);
-    localStorage.removeItem(USER_ROLE_KEY);
-    localStorage.removeItem(VERIFIED_INFO_KEY);
-    localStorage.removeItem(IS_VERIFIED_KEY);
-    localStorage.removeItem(SELECTED_SCHOOL_KEY);
-    localStorage.removeItem("bayraq_cached_user_profile");
-    localStorage.removeItem("bairaq_cached_auth_user");
-    localStorage.removeItem("bairaq_jwt_token");
-    localStorage.removeItem("s6_selected_student_grade");
+    const keysToRemove = [
+      VAULT_KEY,
+      USER_ROLE_KEY,
+      VERIFIED_INFO_KEY,
+      IS_VERIFIED_KEY,
+      SELECTED_SCHOOL_KEY,
+      "s6_preferred_school",
+      "s6_portalType",
+      "s6_cached_teacher_data",
+      "s6_target_tab",
+      "s6_target_parent_tab",
+      "s6_target_control_tab",
+      "s6_target_ai_tool",
+      "bayraq_cached_user_profile",
+      "bairaq_cached_auth_user",
+      "bayraq_custom_auth_user",
+      "bairaq_jwt_token",
+      "s6_selected_student_grade"
+    ];
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+    try {
+      if (typeof window !== "undefined" && (window as any).safeStorage) {
+        const ss = (window as any).safeStorage;
+        ss.setItem(LOGGED_OUT_KEY, "true");
+        ss.setItem(ACTIVE_SECTION_KEY, "mayadeen");
+        keysToRemove.forEach((k) => ss.removeItem(k));
+      }
+    } catch {}
   } catch (e) {
     console.warn("[DeviceSessionVault] Error clearing session:", e);
   }

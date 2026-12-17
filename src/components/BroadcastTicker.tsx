@@ -14,7 +14,7 @@ interface BroadcastTickerProps {
 
 export const BroadcastTicker: React.FC<BroadcastTickerProps> = ({ schoolId, grade, section, isVisible, isTeacher }) => {
   const remoteConfig = useRemoteConfig();
-  const [broadcasts, setBroadcasts] = useState<{ message: string; id: string }[]>([]);
+  const [broadcasts, setBroadcasts] = useState<{ message: string; id: string; imageUrl?: string | null; image_url?: string | null }[]>([]);
 
   useEffect(() => {
     if (!isVisible) return;
@@ -143,6 +143,11 @@ export const BroadcastTicker: React.FC<BroadcastTickerProps> = ({ schoolId, grad
                     )}
                     <Megaphone className="w-3.5 h-3.5 inline-block shrink-0 animate-bounce text-red-700" />
                     <span className="whitespace-nowrap shrink-0">{b.message}</span>
+                    {((b as any).imageUrl || (b as any).image_url) && (
+                      <span className="text-[10px] font-black bg-black/15 text-black px-1.5 py-0.5 rounded-md shrink-0">
+                        🖼️ صورة مرفقة
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
@@ -164,6 +169,11 @@ export const BroadcastTicker: React.FC<BroadcastTickerProps> = ({ schoolId, grad
                     )}
                     <Megaphone className="w-3.5 h-3.5 inline-block shrink-0 animate-bounce text-red-700" />
                     <span className="whitespace-nowrap shrink-0">{b.message}</span>
+                    {((b as any).imageUrl || (b as any).image_url) && (
+                      <span className="text-[10px] font-black bg-black/15 text-black px-1.5 py-0.5 rounded-md shrink-0">
+                        🖼️ صورة مرفقة
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>

@@ -17,7 +17,10 @@ import {
   ChevronRight,
   ChevronLeft,
   Volume2,
-  Mic
+  Mic,
+  Image as ImageIcon,
+  ZoomIn,
+  X
 } from "lucide-react";
 import { broadcastService } from "../../services/broadcastService";
 import { matchesBroadcastAudience, isSchoolMatch } from "../../utils/gradeMatcher";
@@ -48,6 +51,7 @@ export const AnnouncementsCenterTab: React.FC<AnnouncementsCenterTabProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [broadcasts, setBroadcasts] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
 
   // Date filter state (مطابق لتبويب سجل الحضور)
   const todayStr = useMemo(() => {
@@ -279,8 +283,9 @@ export const AnnouncementsCenterTab: React.FC<AnnouncementsCenterTabProps> = ({
           ? (isTeacherNotif ? "أستاذ المادة 🎓" : isFinance ? "القسم المالي والإداري 🏛️" : "الإدارة المدرسية 🏛️")
           : (typeof nAuthor === "string" ? nAuthor : String(nAuthor || ""));
 
-        // Extract audio URL if available
+        // Extract audio & image URLs if available
         const audioUrl = n.audioUrl || n.audio_url || n.audio || n.soundUrl || n.voiceUrl || n.metadata?.audioUrl || n.metadata?.audio_url;
+        const imageUrl = n.imageUrl || n.image_url || n.image || n.mediaUrl || n.media_url || n.metadata?.imageUrl || n.metadata?.image_url;
 
         // Stable ID without Math.random()!
         const stableId = n.id ? String(n.id) : `notif_${n.timestampMs || n.createdAt || ''}_${titleStr.slice(0, 15)}_${idx}`;
@@ -292,6 +297,7 @@ export const AnnouncementsCenterTab: React.FC<AnnouncementsCenterTabProps> = ({
           author: cleanAuthor,
           subject: isTeacherNotif ? (n.metadata?.subject || "تبليغ صفي") : (isFinance ? "متابعة الأقساط والرسوم" : "تبليغ إداري رسمي"),
           audioUrl: audioUrl || null,
+          imageUrl: imageUrl || null,
           createdAt: n.createdAt,
           timestampMs: getSafeTimestamp(n.timestampMs || n.timestamp_ms || n.createdAt) || Date.now(),
           read: Boolean(n.read),
@@ -324,6 +330,7 @@ export const AnnouncementsCenterTab: React.FC<AnnouncementsCenterTabProps> = ({
         const stableId = b.id ? String(b.id) : `broadcast_${b.timestampMs || b.createdAt || ''}_${idx}`;
 
         const audioUrl = b.audioUrl || b.audio_url || b.audio || b.soundUrl || b.voiceUrl || b.metadata?.audioUrl || b.metadata?.audio_url;
+        const imageUrl = b.imageUrl || b.image_url || b.image || b.mediaUrl || b.media_url || b.metadata?.imageUrl || b.metadata?.image_url;
 
         if (isTeacher) {
           staffList.push({
@@ -333,6 +340,7 @@ export const AnnouncementsCenterTab: React.FC<AnnouncementsCenterTabProps> = ({
             author: cleanAuthor,
             message: messageContent,
             audioUrl: audioUrl || null,
+            imageUrl: imageUrl || null,
             subject: b.subject || "تبليغ صفي",
             timestampMs: getSafeTimestamp(b.timestampMs || b.timestamp_ms || b.createdAt) || Date.now()
           });
@@ -344,6 +352,7 @@ export const AnnouncementsCenterTab: React.FC<AnnouncementsCenterTabProps> = ({
             author: cleanAuthor,
             message: messageContent,
             audioUrl: audioUrl || null,
+            imageUrl: imageUrl || null,
             subject: b.subject || "الإذاعة المدرسية 📻",
             timestampMs: getSafeTimestamp(b.timestampMs || b.timestamp_ms || b.createdAt) || Date.now()
           });
@@ -481,6 +490,26 @@ export const AnnouncementsCenterTab: React.FC<AnnouncementsCenterTabProps> = ({
 
   return (
     <div className={hideHeader ? (fullWidth ? "w-full text-right p-0 m-0" : "w-full text-right") : "w-full h-full bg-[#050A18] text-right overflow-y-auto no-scrollbar pb-24 px-4 md:px-6 pt-4"} dir="rtl">
+      {lightboxImageUrl && (
+        <div
+          onClick={() => setLightboxImageUrl(null)}
+          className="fixed inset-0 z-[9999] bg-black/90 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxImageUrl(null)}
+            className="absolute top-5 left-5 w-11 h-11 rounded-full bg-white/10 hover:bg-rose-500 text-white flex items-center justify-center transition-all cursor-pointer"
+          >
+            <X size={22} />
+          </button>
+          <img
+            src={lightboxImageUrl}
+            alt="صورة الإعلان الإذاعي"
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[88vh] rounded-2xl object-contain border border-white/15 shadow-2xl"
+          />
+        </div>
+      )}
       
       {/* 📣 Premium Megaphone Header Banner (100% Aligned with Student/Teacher Board style) */}
       {!hideHeader && (
@@ -759,6 +788,30 @@ export const AnnouncementsCenterTab: React.FC<AnnouncementsCenterTabProps> = ({
                         <p className="text-[11.5px] font-semibold text-white/90 leading-relaxed font-sans whitespace-pre-line break-words">
                           {typeof item.message === 'string' ? item.message : typeof item.body === 'string' ? item.body : String(item.message || item.body || '')}
                         </p>
+
+                        {/* Attached Radio Image */}
+                        {(() => {
+                          const cardImageUrl = item.imageUrl || item.image_url || item.image || item.mediaUrl || item.media_url || item.metadata?.imageUrl || item.metadata?.image_url;
+                          if (!cardImageUrl) return null;
+                          return (
+                            <div className="mt-3 relative rounded-2xl overflow-hidden bg-black/50 border border-cyan-500/25 group">
+                              <img
+                                src={cardImageUrl}
+                                alt="صورة الإذاعة المدرسية"
+                                onClick={() => setLightboxImageUrl(cardImageUrl)}
+                                className="w-full max-h-[360px] object-contain mx-auto cursor-zoom-in transition-transform duration-300 group-hover:scale-[1.01]"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setLightboxImageUrl(cardImageUrl)}
+                                className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-black/70 hover:bg-black text-white text-[10px] font-black flex items-center gap-1 border border-white/15 cursor-pointer"
+                              >
+                                <ZoomIn size={12} />
+                                <span>تكبير الصورة</span>
+                              </button>
+                            </div>
+                          );
+                        })()}
 
                         {/* Audio Broadcast Player */}
                         {(() => {

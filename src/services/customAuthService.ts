@@ -161,7 +161,13 @@ class CustomAuthService {
     }
     
     localStorage.setItem(this.tokenKey, data.token);
-    try { localStorage.setItem(this.cachedUserKey, JSON.stringify(data.user)); } catch (e) {}
+    try {
+      localStorage.setItem(this.cachedUserKey, JSON.stringify(data.user));
+      localStorage.setItem('bayraq_custom_auth_user', JSON.stringify(data.user));
+      if (data.user?.role !== 'teacher') {
+        localStorage.removeItem('s6_cached_teacher_data');
+      }
+    } catch (e) {}
     this.currentUser = data.user;
     this.notifyListeners();
     return data.user;
@@ -200,7 +206,13 @@ class CustomAuthService {
     }
     
     localStorage.setItem(this.tokenKey, data.token);
-    try { localStorage.setItem(this.cachedUserKey, JSON.stringify(data.user)); } catch (e) {}
+    try {
+      localStorage.setItem(this.cachedUserKey, JSON.stringify(data.user));
+      localStorage.setItem('bayraq_custom_auth_user', JSON.stringify(data.user));
+      if (data.user?.role !== 'teacher') {
+        localStorage.removeItem('s6_cached_teacher_data');
+      }
+    } catch (e) {}
     this.currentUser = data.user;
     this.notifyListeners();
     return data.user;
@@ -373,11 +385,19 @@ class CustomAuthService {
   public async logout() {
     localStorage.removeItem(this.tokenKey);
     localStorage.removeItem(this.cachedUserKey);
+    localStorage.removeItem('bayraq_custom_auth_user');
     localStorage.removeItem('bayraq_cached_user_profile');
     localStorage.removeItem('bairaq_primary_user_session');
+    localStorage.removeItem('s6_cached_teacher_data');
     localStorage.removeItem('s6_verified_student_info');
     localStorage.removeItem('s6_isSchoolVerified');
     localStorage.removeItem('s6_selectedSchoolId');
+    localStorage.removeItem('s6_preferred_school');
+    localStorage.removeItem('s6_portalType');
+    localStorage.removeItem('s6_target_tab');
+    localStorage.removeItem('s6_target_parent_tab');
+    localStorage.removeItem('s6_target_control_tab');
+    localStorage.removeItem('s6_target_ai_tool');
     localStorage.removeItem('bayraq_user_role');
     localStorage.removeItem('s6_selected_student_grade');
     localStorage.setItem('s6_user_logged_out', 'true');

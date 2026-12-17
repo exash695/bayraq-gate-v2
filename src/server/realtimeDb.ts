@@ -44,6 +44,7 @@ const REALTIME_TABLES = [
   'exam_papers',
   'question_bank',
   'firestore_docs',
+  'system_settings',
 ];
 
 export async function initDatabaseTriggers(sql: Sql): Promise<void> {
@@ -76,12 +77,16 @@ export async function initDatabaseTriggers(sql: Sql): Promise<void> {
         BEGIN
           IF (TG_OP = 'DELETE') THEN
             BEGIN v_entity_id := OLD.id::text; EXCEPTION WHEN OTHERS THEN 
-              BEGIN v_entity_id := OLD.path::text; EXCEPTION WHEN OTHERS THEN v_entity_id := NULL; END;
+              BEGIN v_entity_id := OLD.path::text; EXCEPTION WHEN OTHERS THEN 
+                BEGIN v_entity_id := OLD.key::text; EXCEPTION WHEN OTHERS THEN v_entity_id := NULL; END;
+              END;
             END;
             BEGIN v_school_id := OLD.school_id::text; EXCEPTION WHEN OTHERS THEN v_school_id := NULL; END;
           ELSE
             BEGIN v_entity_id := NEW.id::text; EXCEPTION WHEN OTHERS THEN 
-              BEGIN v_entity_id := NEW.path::text; EXCEPTION WHEN OTHERS THEN v_entity_id := NULL; END;
+              BEGIN v_entity_id := NEW.path::text; EXCEPTION WHEN OTHERS THEN 
+                BEGIN v_entity_id := NEW.key::text; EXCEPTION WHEN OTHERS THEN v_entity_id := NULL; END;
+              END;
             END;
             BEGIN v_school_id := NEW.school_id::text; EXCEPTION WHEN OTHERS THEN v_school_id := NULL; END;
             BEGIN v_recipient_id := NEW.recipient_id::text; EXCEPTION WHEN OTHERS THEN v_recipient_id := NULL; END;

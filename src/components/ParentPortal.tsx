@@ -5925,7 +5925,10 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
                        {broadcastNotifs.map((n, i) => (
                          <span key={`p_notif_1_${n.id || i}_${i}`} className="flex items-center gap-2 shrink-0">
                            <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse shrink-0" />
-                           <span className="text-black font-extrabold">{n.message || n.body || n.text || ''}</span>
+                           {(n.imageUrl || n.image_url) && (
+                              <span className="text-[10px] font-black bg-black/15 text-black px-1.5 py-0.5 rounded-md shrink-0">🖼️ صورة مرفقة</span>
+                            )}
+                            <span className="text-black font-extrabold">{n.message || n.body || n.text || ''}</span>
                          </span>
                        ))}
                      </div>
@@ -5938,7 +5941,10 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({
                        {broadcastNotifs.map((n, i) => (
                          <span key={`p_notif_2_${n.id || i}_${i}`} className="flex items-center gap-2 shrink-0">
                            <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse shrink-0" />
-                           <span className="text-black font-extrabold">{n.message || n.body || n.text || ''}</span>
+                           {(n.imageUrl || n.image_url) && (
+                              <span className="text-[10px] font-black bg-black/15 text-black px-1.5 py-0.5 rounded-md shrink-0">🖼️ صورة مرفقة</span>
+                            )}
+                            <span className="text-black font-extrabold">{n.message || n.body || n.text || ''}</span>
                          </span>
                        ))}
                      </div>

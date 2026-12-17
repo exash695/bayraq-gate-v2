@@ -67,6 +67,7 @@ export const broadcastService = {
     type?: string;
     isSchoolBroadcast?: boolean;
     audioUrl?: string;
+    imageUrl?: string;
     targetRoles?: string[];
   }) => {
     const payload = {
@@ -98,18 +99,22 @@ export const broadcastService = {
     return result;
   },
 
-  updateBroadcast: async (id: string, message: string) => {
+  updateBroadcast: async (id: string, message: string, imageUrl?: string | null) => {
+    const body: any = { message };
+    if (imageUrl !== undefined) {
+      body.imageUrl = imageUrl;
+    }
     const response = await fetch(`/api/broadcasts/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message })
+      body: JSON.stringify(body)
     });
     if (!response.ok) throw new Error('Failed to update broadcast');
     const result = await response.json();
     try {
-      realtimeManager?.trigger?.('broadcasts', { id, message, action: 'UPDATE' });
-      realtimeManager?.trigger?.('school_announcements', { id, message, action: 'UPDATE' });
-      window.dispatchEvent(new CustomEvent('app_broadcast_event', { detail: { action: 'UPDATE', id, message } }));
+      realtimeManager?.trigger?.('broadcasts', { id, message, imageUrl, action: 'UPDATE' });
+      realtimeManager?.trigger?.('school_announcements', { id, message, imageUrl, action: 'UPDATE' });
+      window.dispatchEvent(new CustomEvent('app_broadcast_event', { detail: { action: 'UPDATE', id, message, imageUrl } }));
     } catch (err) {
       console.warn('[BroadcastService] realtime trigger warning:', err);
     }

@@ -38,13 +38,26 @@ export const db: any = {
   type: 'firestore'
 };
 
+let cachedAuthUserKey: string | null = null;
+let cachedAuthUserObj: any = null;
+
 export const auth: any = {
   get currentUser() {
     const user = customAuth.getCurrentUser();
-    return user ? { 
-      uid: user.uid, 
+    if (!user) {
+      cachedAuthUserKey = null;
+      cachedAuthUserObj = null;
+      return null;
+    }
+    const key = `${user.uid}|${user.role}|${user.schoolId || ''}|${user.email || ''}|${user.displayName || user.name || ''}|${user.photoURL || ''}`;
+    if (cachedAuthUserKey === key && cachedAuthUserObj) {
+      return cachedAuthUserObj;
+    }
+    cachedAuthUserKey = key;
+    cachedAuthUserObj = {
+      uid: user.uid,
       id: user.uid,
-      email: user.email, 
+      email: user.email,
       displayName: user.displayName || user.name,
       name: user.name || user.displayName,
       role: user.role,
@@ -55,7 +68,8 @@ export const auth: any = {
       providerData: [],
       tenantId: null,
       photoURL: user.photoURL || null
-    } : null;
+    };
+    return cachedAuthUserObj;
   }
 };
 

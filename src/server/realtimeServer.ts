@@ -396,8 +396,15 @@ export class RealtimeServer {
         ws.subscriptions.has(colKey) || 
         ws.subscriptions.has(event.table) ||
         (event.table === 'school_announcements' && ws.subscriptions.has('broadcasts')) ||
-        (event.table === 'broadcasts' && ws.subscriptions.has('school_announcements'));
-      const hasDocSub = ws.subscriptions.has(docKey) || ws.subscriptions.has(`${event.table}:${event.id}`);
+        (event.table === 'broadcasts' && ws.subscriptions.has('school_announcements')) ||
+        (event.table === 'system_settings' && (ws.subscriptions.has('settings') || ws.subscriptions.has('system_config')));
+      const hasDocSub =
+        ws.subscriptions.has(docKey) ||
+        ws.subscriptions.has(`${event.table}:${event.id}`) ||
+        (event.table === 'system_settings' && (
+          ws.subscriptions.has(`settings:${event.id}`) ||
+          ws.subscriptions.has(`system_config:${event.id}`)
+        ));
 
       if (!hasCollectionSub && !hasDocSub) {
         return;

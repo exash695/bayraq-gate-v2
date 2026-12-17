@@ -99,7 +99,7 @@ interface TeachersSectionProps {
 
 export const TeachersSection: React.FC<TeachersSectionProps> = ({ showToast, schoolId, schoolName, onSubViewChange, savedLists = [] }) => {
   const { getAllSubjects } = useSubjectDistributor();
-  const [teachers, setTeachers] = useState<Teacher[]>(() => staffService.getCachedTeachers(schoolId || undefined) as Teacher[]);
+  const [teachers, setTeachers] = useState<Teacher[]>(() => schoolId ? (staffService.getCachedTeachers(schoolId) as Teacher[]) : []);
   const [isAdding, setIsAdding] = useState(false);
   const [editingTeacher, setEditingTeacher] = useState<Teacher | null>(null);
   const [selectedTeacher, setSelectedTeacher] = useState<Teacher | null>(null);
@@ -368,15 +368,15 @@ export const TeachersSection: React.FC<TeachersSectionProps> = ({ showToast, sch
   }, [selectedTeacher]);
 
   useEffect(() => {
-    if (!schoolId && !schoolName) return;
+    if (!schoolId) return;
 
-    const unsub = staffService.subscribeToTeachers(schoolId || undefined, (data) => {
+    const unsub = staffService.subscribeToTeachers(schoolId, (data) => {
       setTeachers(data as Teacher[]);
     });
 
     const fetchTeachers = async () => {
       try {
-        const data = await staffService.getTeachers(schoolId || undefined);
+        const data = await staffService.getTeachers(schoolId);
         setTeachers(data as Teacher[]);
       } catch (err) {
         console.warn("TeachersSection fetch error:", err);

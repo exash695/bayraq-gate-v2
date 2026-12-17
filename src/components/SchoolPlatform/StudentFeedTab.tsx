@@ -155,6 +155,8 @@ export const StudentFeedTab: React.FC = () => {
     teacherAssignedSections,
     selectedTeacherClass,
     setSelectedTeacherClass,
+    selectedPostSections = [],
+    setSelectedPostSections,
   } = contextValue;
 
         return (
@@ -407,33 +409,63 @@ export const StudentFeedTab: React.FC = () => {
                   >
                     <div className="relative">
                       {isTeacher && teacherAssignedSections && teacherAssignedSections.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-2 mb-4 bg-white/5 p-2 rounded-xl border border-white/5">
-                          <span className="text-[10px] font-black text-white/30 ml-1 uppercase tracking-widest">توجيه إلى:</span>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedTeacherClass("ALL")}
-                            className={`px-3 py-1 rounded-lg text-[10px] font-black transition-all border ${
-                              !selectedTeacherClass || selectedTeacherClass === "ALL"
-                                ? "bg-amber-500 text-white border-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.3)]"
-                                : "bg-black/20 text-white/40 border-white/5 hover:bg-white/5"
-                            }`}
-                          >
-                            كافة الشعب
-                          </button>
-                          {teacherAssignedSections.map((sec: any) => (
-                            <button
-                              key={sec.name}
-                              type="button"
-                              onClick={() => setSelectedTeacherClass(sec.name)}
-                              className={`px-3 py-1 rounded-lg text-[10px] font-black transition-all border ${
-                                selectedTeacherClass === sec.name
-                                  ? "bg-amber-500 text-white border-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.3)]"
-                                  : "bg-black/20 text-white/40 border-white/5 hover:bg-white/5"
-                              }`}
-                            >
-                              {sec.name}
-                            </button>
-                          ))}
+                        <div className="mb-4 bg-white/5 p-3 rounded-xl border border-white/10 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-[11px] font-black text-amber-300 flex items-center gap-1.5">
+                              <Users size={13} />
+                              الشعب المستهدفة للنشر ({selectedPostSections.length}/{teacherAssignedSections.length}):
+                            </span>
+                            {teacherAssignedSections.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const allNames = teacherAssignedSections.map((s: any) => s.name).filter(Boolean);
+                                  const allSelected = allNames.length > 0 && allNames.every((n: string) => selectedPostSections.includes(n));
+                                  if (setSelectedPostSections) {
+                                    setSelectedPostSections(allSelected ? [allNames[0]] : allNames);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg text-[10px] font-black transition-all border bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border-amber-500/30 cursor-pointer"
+                              >
+                                {teacherAssignedSections.every((s: any) => selectedPostSections.includes(s.name))
+                                  ? "إبقاء شعبة واحدة"
+                                  : "تحديد كل شُعبي"}
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {teacherAssignedSections.map((sec: any) => {
+                              const isChecked = selectedPostSections.includes(sec.name);
+                              return (
+                                <button
+                                  key={sec.name}
+                                  type="button"
+                                  onClick={() => {
+                                    if (!setSelectedPostSections) return;
+                                    setSelectedPostSections((prev: string[]) => {
+                                      const exists = prev.includes(sec.name);
+                                      if (exists) {
+                                        if (prev.length <= 1) {
+                                          showToast("يجب بقاء شعبة واحدة على الأقل محددة للنشر", "info");
+                                          return prev;
+                                        }
+                                        return prev.filter((item) => item !== sec.name);
+                                      }
+                                      return [...prev, sec.name];
+                                    });
+                                  }}
+                                  className={`px-3 py-1.5 rounded-lg text-[11px] font-black transition-all border flex items-center gap-1.5 cursor-pointer ${
+                                    isChecked
+                                      ? "bg-amber-500 text-black border-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.35)]"
+                                      : "bg-black/30 text-white/60 border-white/10 hover:bg-white/10 hover:text-white"
+                                  }`}
+                                >
+                                  <CheckCircle size={12} className={isChecked ? "text-black" : "text-white/25"} />
+                                  <span>{sec.name}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
                       )}
                       <textarea
@@ -611,19 +643,29 @@ export const StudentFeedTab: React.FC = () => {
                                 <Users size={10} />
                                 {post.targetSection}
                               </span>
-                            ) : (post.type === "teacher" || post.type === "admin") ? (
+                            ) : post.targetSections && post.targetSections.length > 0 ? (
+                              <span
+                                className="px-1.5 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/20 text-blue-400/80 text-[9px] font-black flex items-center gap-1 max-w-[240px] truncate"
+                                title={post.targetSections.join(" • ")}
+                              >
+                                <Users size={10} className="shrink-0" />
+                                <span className="truncate">
+                                  {post.targetSections.length <= 2
+                                    ? post.targetSections.join(" • ")
+                                    : `${post.targetSections[0]} (+${post.targetSections.length - 1})`}
+                                </span>
+                              </span>
+                            ) : post.type === "admin" ? (
                               <span className="px-1.5 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-amber-500/60 text-[9px] font-black flex items-center gap-1">
                                 <Users size={10} />
-                                كافة الشُعب
+                                {post.grade && post.grade !== "جميع الصفوف" ? post.grade : "كافة الشُعب"}
                               </span>
-                            ) : null}
-                            {post.targetSections && post.targetSections.length > 0 && (!post.targetSection || post.targetSection.trim() === "") && (
+                            ) : post.grade ? (
                               <span className="px-1.5 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/20 text-blue-400/80 text-[9px] font-black flex items-center gap-1">
                                 <Users size={10} />
-                                {post.targetSections[0]}
-                                {post.targetSections.length > 1 && ` (+${post.targetSections.length - 1})`}
+                                {post.grade}
                               </span>
-                            )}
+                            ) : null}
                           </div>
                         </div>
                       </div>

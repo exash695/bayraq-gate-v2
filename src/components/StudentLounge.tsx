@@ -6,6 +6,13 @@ import { collection, query, where, orderBy, getDocs, addDoc, updateDoc, doc, ser
 import { realtimeManager } from '../lib/realtimeManager';
 import { staffService } from '../services/staffService';
 import { academicService } from '../services/academicService';
+import {
+  extractSectionLetter,
+  extractGradeBase,
+  normalizeArabicGrade,
+  isSingleGradeMatch,
+  isStrictSchoolMatch,
+} from '../utils/gradeMatcher';
 
 interface StudentLoungeProps {
   onClose: () => void;
@@ -63,6 +70,8 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [teachersList, setTeachersList] = useState<any[]>([]);
   const [academicLists, setAcademicLists] = useState<any[]>([]);
+  const [academicListsLoaded, setAcademicListsLoaded] = useState<boolean>(false);
+  const [resolvedApiUserGrade, setResolvedApiUserGrade] = useState<string>('');
   const [recentChatsTimestamps, setRecentChatsTimestamps] = useState<Record<string, string>>({});
   const [recentChatsList, setRecentChatsList] = useState<any[]>([]);
   const [chatSearchQuery, setChatSearchQuery] = useState('');
@@ -77,7 +86,7 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
   const [isSectionMenuOpen, setIsSectionMenuOpen] = useState(false);
   const sectionDropdownRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const currentUserUid = auth.currentUser?.uid;
+  const currentUserUid = auth.currentUser?.uid || userProfile?.id || userProfile?.uid;
 
   const effectiveSchoolId = schoolId || userProfile?.schoolId || teacherData?.schoolId || 'school1';
 
@@ -229,18 +238,15 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
     return { isBlocked: false, reason: '' };
   };
 
-  // Grade Normalizer: Matches grades across all sections (e.g., "أول ابتدائي", "اول ابتدائي ب", "اول ابتدائي - أ")
+  // Grade Core Normalizer (without section letter, used only alongside section checks)
   const getGradeCore = (g?: string | null): string => {
     if (!g) return "";
-    let norm = g
-      .replace(/[أإآ]/g, "ا")
-      .replace(/ة/g, "ه")
-      .replace(/ى/g, "ي")
+    const base = extractGradeBase(g) || g;
+    return normalizeArabicGrade(base)
       .replace(/^ال/, "")
+      .replace(/\bال/g, "")
+      .replace(/\s+/g, " ")
       .trim();
-    norm = norm.replace(/[-/–]/g, " ");
-    norm = norm.replace(/\s+(ا|ب|ج|د|ه|و|أ|A|B|C|D)$/i, "");
-    return norm.replace(/\s+/g, " ").trim();
   };
 
   const normalizeArabic = (s?: string | null): string => {
@@ -256,14 +262,69 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
       .trim();
   };
 
-  const isGradeMatch = (userGrade?: string | null, targetGrade?: string | null): boolean => {
-    if (!targetGrade || targetGrade === 'all' || targetGrade === 'الكل') return true;
-    if (!userGrade) return false;
-    const coreTarget = getGradeCore(targetGrade);
-    const coreUser = getGradeCore(userGrade);
-    if (!coreTarget || !coreUser) return false;
-    return coreTarget === coreUser || coreUser.includes(coreTarget) || coreTarget.includes(coreUser);
-  };
+  // Resolve the student's authoritative section (e.g. "ثاني متوسط - شعبة أ") from academicLists / API / userProfile
+  const effectiveStudentSection = useMemo(() => {
+    if (isTeacher || isParent || userProfile?.role === 'admin') return grade || '';
+
+    const isInvalidLabel = (val?: string | null) => {
+      if (!val || typeof val !== 'string') return true;
+      const t = val.trim().toLowerCase();
+      return !t || t === 'all' || t === 'عام' || t === 'الكل' || t === 'غير محدد';
+    };
+
+    // 1. Check authoritative academic_lists by student code/id/name
+    const myId = String(currentUserUid || userProfile?.id || '').trim().toLowerCase();
+    const myCode = String(userProfile?.studentCode || userProfile?.code || '').trim().toLowerCase();
+    const myName = String(userProfile?.name || userProfile?.fullName || '').trim();
+
+    if (Array.isArray(academicLists) && academicLists.length > 0 && (myId || myCode || myName)) {
+      const matchedList = academicLists.find((al: any) => {
+        if (!al || al.isArchived || !Array.isArray(al.students)) return false;
+        return al.students.some((s: any) => {
+          const sid = String(s.id || '').trim().toLowerCase();
+          const scode = String(s.student || s.code || '').trim().toLowerCase();
+          const sname = String(s.name || '').trim();
+          if (myCode && scode && scode === myCode) return true;
+          if (myId && sid && sid === myId) return true;
+          if (myName && sname && sname === myName) return true;
+          return false;
+        });
+      });
+      if (matchedList?.name && !isInvalidLabel(matchedList.name)) {
+        return matchedList.name.trim();
+      }
+    }
+
+    // 2. Check mapped grade returned by /api/users for this student
+    if (!isInvalidLabel(resolvedApiUserGrade) && extractSectionLetter(resolvedApiUserGrade)) {
+      return resolvedApiUserGrade.trim();
+    }
+
+    // 3. Check explicit profile/prop candidates that include a section letter
+    const candidates = [
+      grade,
+      userProfile?.section,
+      userProfile?.studentSection,
+      userProfile?.className,
+      userProfile?.class,
+      userProfile?.grade,
+      resolvedApiUserGrade,
+    ];
+    for (const c of candidates) {
+      if (!isInvalidLabel(c) && extractSectionLetter(c)) {
+        return String(c).trim();
+      }
+    }
+
+    // 4. Fallback to any non-generic grade candidate
+    for (const c of candidates) {
+      if (!isInvalidLabel(c)) {
+        return String(c).trim();
+      }
+    }
+
+    return '';
+  }, [isTeacher, isParent, userProfile, grade, academicLists, resolvedApiUserGrade, currentUserUid]);
 
   // Find the current teacher in the Staff & Teachers department (الكادر والموظفين)
   const currentStaffTeacher = useMemo(() => {
@@ -358,51 +419,91 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
   }, [isTeacher, userProfile, teacherAssignedSections, currentStaffTeacher, teacherData, grade, academicLists, knights]);
 
   // Precise section matching taking into account specific section letter (أ، ب، ج، د) and academic list membership
-  const isSectionMatch = (userGrade?: string | null, targetSection?: string | null, studentObj?: any): boolean => {
-    if (!targetSection || targetSection === 'all' || targetSection === 'الكل') return true;
-    
-    // 1. Direct match in academicLists if studentObj exists
-    if (studentObj && academicLists && academicLists.length > 0) {
-      const targetNorm = normalizeArabic(targetSection);
-      const matchedList = academicLists.find((al: any) => normalizeArabic(al.name) === targetNorm);
-      if (matchedList && Array.isArray(matchedList.students)) {
-        const isInList = matchedList.students.some((s: any) => 
-          (s.id && s.id === studentObj.id) ||
-          (s.code && (s.code === studentObj.code || s.code === studentObj.studentCode || s.code === studentObj.id)) ||
-          (s.student && (s.student === studentObj.code || s.student === studentObj.id)) ||
-          (s.name && studentObj.name && s.name.trim() === studentObj.name.trim())
-        );
-        if (isInList) return true;
+  const isSectionMatch = (
+    userGrade?: string | null,
+    targetSection?: string | null,
+    studentObj?: any,
+    strictStudentIsolation: boolean = false
+  ): boolean => {
+    if (!targetSection || targetSection === 'all' || targetSection === 'الكل') return !strictStudentIsolation;
+
+    const cleanTarget = targetSection.trim();
+    const targetNorm = normalizeArabic(cleanTarget);
+    const targetLetter = extractSectionLetter(cleanTarget);
+    const targetBase = normalizeArabicGrade(extractGradeBase(cleanTarget) || cleanTarget);
+
+    // 1. Authoritative check via academicLists membership if studentObj exists
+    if (studentObj && Array.isArray(academicLists) && academicLists.length > 0) {
+      const sId = String(studentObj.id || '').trim().toLowerCase();
+      const sCode = String(studentObj.code || studentObj.studentCode || '').trim().toLowerCase();
+      const sName = String(studentObj.name || '').trim();
+
+      const studentBelongsToList = (al: any) =>
+        Array.isArray(al?.students) &&
+        al.students.some((s: any) => {
+          const itemId = String(s.id || '').trim().toLowerCase();
+          const itemCode = String(s.student || s.code || '').trim().toLowerCase();
+          const itemName = String(s.name || '').trim();
+          if (sCode && itemCode && itemCode === sCode) return true;
+          if (sId && itemId && itemId === sId) return true;
+          if (!sCode && sName && itemName && itemName === sName) return true;
+          return false;
+        });
+
+      const matchedTargetList = academicLists.find((al: any) => {
+        if (!al || al.isArchived) return false;
+        const alName = (al.name || '').trim();
+        if (!alName) return false;
+        if (normalizeArabic(alName) === targetNorm) return true;
+        const alLetter = extractSectionLetter(alName);
+        const alBase = normalizeArabicGrade(extractGradeBase(alName) || alName);
+        if (targetLetter && alLetter && targetLetter === alLetter && isSingleGradeMatch(alBase, targetBase)) {
+          return true;
+        }
+        return false;
+      });
+
+      if (matchedTargetList && studentBelongsToList(matchedTargetList)) {
+        return true;
+      }
+
+      // If the student is explicitly registered in a DIFFERENT section list, strictly reject!
+      const studentOwnList = academicLists.find((al: any) => !al?.isArchived && studentBelongsToList(al));
+      if (studentOwnList) {
+        const ownName = (studentOwnList.name || '').trim();
+        const ownLetter = extractSectionLetter(ownName);
+        const ownBase = normalizeArabicGrade(extractGradeBase(ownName) || ownName);
+        if (normalizeArabic(ownName) === targetNorm) return true;
+        if (targetLetter && ownLetter) {
+          return targetLetter === ownLetter && isSingleGradeMatch(ownBase, targetBase);
+        }
+        return false;
       }
     }
 
-    if (!userGrade) return false;
+    if (!userGrade || userGrade === 'غير محدد') return false;
     const cleanUser = userGrade.trim();
-    const cleanTarget = targetSection.trim();
     if (cleanUser === cleanTarget) return true;
 
     const normUser = normalizeArabic(cleanUser);
-    const normTarget = normalizeArabic(cleanTarget);
-    if (normUser === normTarget) return true;
+    if (normUser === targetNorm) return true;
 
-    // Extract section letter (أ, ب, ج, د)
-    const getSectionLetter = (str: string) => {
-      const m = str.match(/(?:شعبة|قسم)?\s*([أإآابجدeEaAbBcC])$/i) || str.match(/\s+([أإآابجدeEaAbBcC])\b/i);
-      return m ? m[1].replace(/[أإآ]/g, 'ا').toLowerCase() : null;
-    };
-
-    const targetLetter = getSectionLetter(cleanTarget);
-    const userLetter = getSectionLetter(cleanUser);
+    const userLetter = extractSectionLetter(cleanUser);
+    const userBase = normalizeArabicGrade(extractGradeBase(cleanUser) || cleanUser);
 
     if (targetLetter && userLetter) {
-      return targetLetter === userLetter && getGradeCore(cleanUser) === getGradeCore(cleanTarget);
+      return targetLetter === userLetter && (userBase === targetBase || isSingleGradeMatch(userBase, targetBase));
     }
 
     if (targetLetter && !userLetter) {
       return false;
     }
 
-    return getGradeCore(cleanUser) === getGradeCore(cleanTarget);
+    if (!targetLetter && userLetter && strictStudentIsolation) {
+      return false;
+    }
+
+    return Boolean(userBase && targetBase && (userBase === targetBase || getGradeCore(cleanUser) === getGradeCore(cleanTarget)));
   };
 
   // Accurate student count per section from Code Center / academic_lists
@@ -493,10 +594,10 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
 
   // Load academic lists for accurate class student mappings and counts
   useEffect(() => {
-    if (!schoolId) return;
+    if (!effectiveSchoolId) return;
     const fetchLists = async () => {
       try {
-        const res = await fetch(`/api/academic-lists?schoolId=${schoolId}`);
+        const res = await fetch(`/api/academic-lists?schoolId=${effectiveSchoolId}`);
         if (res.ok) {
           const data = await res.json();
           if (data && (Array.isArray(data.lists) || Array.isArray(data))) {
@@ -505,6 +606,8 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
         }
       } catch (err) {
         console.warn("Notice: error fetching academic lists in Lounge:", err);
+      } finally {
+        setAcademicListsLoaded(true);
       }
     };
     fetchLists();
@@ -512,26 +615,27 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
       fetchLists();
     });
     return () => unsub();
-  }, [schoolId]);
+  }, [effectiveSchoolId]);
 
   // Load teachers
   useEffect(() => {
-    if (!schoolId) return;
-    const unsub = staffService.subscribeToTeachers(schoolId, (teachers) => {
+    if (!effectiveSchoolId) return;
+    const unsub = staffService.subscribeToTeachers(effectiveSchoolId, (teachers) => {
       setTeachersList(teachers || []);
     });
     return () => unsub();
-  }, [schoolId]);
+  }, [effectiveSchoolId]);
 
   // Load knights (PostgreSQL)
   useEffect(() => {
-    if (!schoolId) return;
+    if (!effectiveSchoolId) return;
     
     const fetchUsers = async () => {
       try {
-        const res = await fetch(`/api/users?schoolId=${schoolId}`);
+        const res = await fetch(`/api/users?schoolId=${effectiveSchoolId}`);
         const data = await res.json();
         if (data.success && Array.isArray(data.users)) {
+          const myCode = String(userProfile?.studentCode || userProfile?.code || '').trim().toUpperCase();
           const allUsers = data.users.map((u: any) => ({
             id: u.id,
             name: u.name || u.fullName || 'مستخدم',
@@ -547,12 +651,30 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
             childCode: u.childCode || u.parentCode,
             classes: u.classes || u.assignedGrades || []
           }));
-          
-          // Filter students
-          let studentKnights = allUsers.filter((u: any) => u.id !== currentUserUid && u.role === 'student');
-          if (!isTeacher && !isParent && grade && grade !== 'غير محدد' && grade !== 'all') {
-            studentKnights = studentKnights.filter((u: any) => isGradeMatch(u.grade, grade));
+
+          // Capture current student's mapped grade/section from /api/users
+          if (!isTeacher && !isParent && userProfile?.role !== 'admin') {
+            const myRecord = allUsers.find((u: any) => {
+              if (u.role !== 'student') return false;
+              if (currentUserUid && u.id === currentUserUid) return true;
+              const uCode = String(u.code || u.studentCode || '').trim().toUpperCase();
+              if (myCode && uCode && uCode === myCode) return true;
+              return false;
+            });
+            if (myRecord?.grade && myRecord.grade !== 'غير محدد') {
+              setResolvedApiUserGrade(myRecord.grade);
+            }
           }
+          
+          // Filter out self and enforce school match; exact section filtering runs in filteredKnights
+          const studentKnights = allUsers.filter((u: any) => {
+            if (u.role !== 'student') return false;
+            if (currentUserUid && u.id === currentUserUid) return false;
+            const uCode = String(u.code || u.studentCode || '').trim().toUpperCase();
+            if (myCode && uCode && uCode === myCode) return false;
+            if (u.schoolId && u.schoolId !== 'unassigned' && !isStrictSchoolMatch(u.schoolId, effectiveSchoolId)) return false;
+            return true;
+          });
           setKnights(studentKnights);
 
           // Filter parents (only for teachers/admins)
@@ -571,7 +693,7 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
       fetchUsers();
     });
     return () => unsub();
-  }, [schoolId, currentUserUid, grade, isTeacher, isParent]);
+  }, [effectiveSchoolId, currentUserUid, userProfile?.code, userProfile?.studentCode, isTeacher, isParent, userProfile?.role]);
 
   // All students belonging strictly to the teacher's assigned sections
   const teacherAssignedKnights = useMemo(() => {
@@ -593,8 +715,16 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
     return knights.length;
   }, [isTeacher, availableSections, teacherAssignedKnights, knights, academicLists]);
 
-  // Memoized filtered knights based on selected section and search
+  // Memoized filtered knights based on selected section (teacher/admin) or student's exact section (student)
   const filteredKnights = useMemo(() => {
+    const isAdminViewer = userProfile?.role === 'admin' && !isTeacher;
+
+    // For students: wait until section is known (or academicLists finished loading) so other sections never flash
+    if (!isTeacher && !isParent && !isAdminViewer) {
+      if (!effectiveStudentSection) return [];
+      if (!extractSectionLetter(effectiveStudentSection) && !academicListsLoaded) return [];
+    }
+
     return knights.filter(k => {
       const matchesSearch = searchQuery.trim() ? (k.name || '').toLowerCase().includes(searchQuery.toLowerCase()) : true;
       if (!matchesSearch) return false;
@@ -609,10 +739,15 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
         return availableSections.length > 0 && availableSections.some(secName => isSectionMatch(k.grade, secName, k));
       }
 
-      const matchesGrade = !grade || grade === 'all' || isGradeMatch(k.grade, grade);
-      return matchesGrade;
+      // Admin sees all school students
+      if (isAdminViewer) {
+        return true;
+      }
+
+      // Student (or parent): STRICTLY same exact grade AND section ONLY!
+      return isSectionMatch(k.grade, effectiveStudentSection, k, true);
     });
-  }, [knights, searchQuery, selectedSection, isTeacher, availableSections, grade, academicLists]);
+  }, [knights, searchQuery, selectedSection, isTeacher, isParent, userProfile?.role, availableSections, effectiveStudentSection, academicLists, academicListsLoaded]);
 
   // Memoized filtered parents based on selected section and search
   const filteredParents = useMemo(() => {
@@ -1222,7 +1357,11 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
                  <>
                    <h2 className="text-lg font-black text-white leading-tight">المجلس</h2>
                    <p className="text-white/40 text-[10px] font-bold">
-                       {selectedSection !== 'all' ? `${filteredKnights.length} بطل في (${selectedSection})` : `${filteredKnights.length} من الأبطال النشطين`}
+                       {selectedSection !== 'all'
+                         ? `${filteredKnights.length} بطل في (${selectedSection})`
+                         : (!isTeacher && !isParent && userProfile?.role !== 'admin' && effectiveStudentSection)
+                           ? `${filteredKnights.length} بطل في (${effectiveStudentSection})`
+                           : `${filteredKnights.length} من الأبطال النشطين`}
                    </p>
                  </>
              )}
@@ -1646,44 +1785,40 @@ export const StudentLounge = React.forwardRef<HTMLDivElement, StudentLoungeProps
               )}
               
               {(() => {
+                const viewerGradeForTeachers = (!isTeacher ? effectiveStudentSection : '') || grade;
                 const teacherMatch = (t: any) => {
-                   if (isTeacher || !grade || grade === 'غير محدد') return true;
+                   if (isTeacher || !viewerGradeForTeachers || viewerGradeForTeachers === 'غير محدد') return true;
                    
-                   const norm = (str: string) => (str || '')
-                     .replace(/[\s\-_()\/\\.]+/g, '')
-                     .replace(/^(الصف|صف)/g, '')
-                     .replace(/شعبة/g, '')
-                     .replace(/ال/g, '')
-                     .replace(/ة/g, 'ه')
-                     .replace(/[أإآٱ]/g, 'ا')
-                     .replace(/ى/g, 'ي')
-                     .replace(/ـ/g, '')
-                     .toLowerCase();
+                   const viewerLetter = extractSectionLetter(viewerGradeForTeachers);
+                   const viewerBase = normalizeArabicGrade(extractGradeBase(viewerGradeForTeachers) || viewerGradeForTeachers);
 
-                   const normGrade = norm(grade);
+                   const matchesClassEntry = (cName: string) => {
+                     if (!cName) return false;
+                     const cLetter = extractSectionLetter(cName);
+                     const cBase = normalizeArabicGrade(extractGradeBase(cName) || cName);
+                     if (!isSingleGradeMatch(viewerBase, cBase)) return false;
+                     if (viewerLetter && cLetter) return viewerLetter === cLetter;
+                     return true;
+                   };
+
                    const classesList = Array.isArray(t.classes) ? t.classes : [];
-                   
                    if (classesList.length > 0) {
                      return classesList.some((c: any) => {
                        const cName = typeof c === 'string' ? c : (c?.name || c?.className || '');
-                       const normC = norm(cName);
-                       if (!normC) return false;
-                       return normGrade.includes(normC) || normC.includes(normGrade);
+                       return matchesClassEntry(cName);
                      });
                    }
 
                    if (Array.isArray(t.schedule) && t.schedule.length > 0) {
                      return t.schedule.some((s: any) => {
                        const cName = s?.className || s?.class || s?.grade || '';
-                       const normC = norm(cName);
-                       return normC && (normC.includes(normGrade) || normGrade.includes(normC));
+                       return matchesClassEntry(cName);
                      });
                    }
 
                    const tGrade = t.grade || '';
                    if (tGrade) {
-                     const normT = norm(tGrade);
-                     return normGrade.includes(normT) || normT.includes(normGrade);
+                     return matchesClassEntry(tGrade);
                    }
 
                    return true;

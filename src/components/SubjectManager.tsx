@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Plus, 
@@ -79,11 +79,29 @@ const DEFAULT_SUBJECTS: Record<string, Subject[]> = {
   ]
 };
 
+const resolveInitialStageAndGrade = (initialStage?: string, initialGrade?: string): { stage: string; grade: string } => {
+  const norm = (s: string) => (s || '').replace(/[\u064B-\u065F\u0670]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/(?:^|\s)ال/g, ' ').replace(/\s+/g, '').trim();
+  const target = norm(initialGrade || '');
+  if (target) {
+    for (const [stg, gradeList] of Object.entries(GRADES_BY_STAGE)) {
+      const matched = gradeList.find(g => {
+        const ng = norm(g);
+        return ng === target || target.includes(ng) || ng.includes(target);
+      });
+      if (matched) return { stage: stg, grade: matched };
+    }
+  }
+  const stg = initialStage && GRADES_BY_STAGE[initialStage] ? initialStage : 'primary';
+  return { stage: stg, grade: GRADES_BY_STAGE[stg]?.[0] || 'الأول الابتدائي' };
+};
+
 export const SubjectManager: React.FC<{ 
   showToast: (msg: string, type?: 'success' | 'error') => void,
   initialStage?: string,
+  initialGrade?: string,
   onClose?: () => void
-}> = ({ showToast, initialStage, onClose }) => {
+}> = ({ showToast, initialStage, initialGrade, onClose }) => {
+  const initialSelection = resolveInitialStageAndGrade(initialStage, initialGrade);
   const [mappings, setMappings] = useState<Record<string, Subject[]>>(() => {
     try {
       const cached = localStorage.getItem('s6_cached_subject_mapping');
@@ -93,12 +111,17 @@ export const SubjectManager: React.FC<{
     }
   });
   const [loading, setLoading] = useState(true);
-  const [expandedStage, setExpandedStage] = useState<string | null>(initialStage || 'primary');
-  const [selectedGrade, setSelectedGrade] = useState<string>('الأول الابتدائي');
+  const [expandedStage, setExpandedStage] = useState<string | null>(initialSelection.stage);
+  const [selectedGrade, setSelectedGrade] = useState<string>(initialSelection.grade);
   const [newSubjectName, setNewSubjectName] = useState('');
   const [editingSubject, setEditingSubject] = useState<{ id: string; name: string } | null>(null);
   const [pendingDeletions, setPendingDeletions] = useState<Record<string, string[]>>({});
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const hasUnsavedChangesRef = useRef(false);
+
+  useEffect(() => {
+    hasUnsavedChangesRef.current = hasUnsavedChanges;
+  }, [hasUnsavedChanges]);
 
   // Sync with Firestore settings
   useEffect(() => {
@@ -107,6 +130,11 @@ export const SubjectManager: React.FC<{
       docRef, 
       (snapshot) => {
         if (snapshot.exists()) {
+          // Do not overwrite user's active local additions/deletions before they press Save
+          if (hasUnsavedChangesRef.current) {
+            setLoading(false);
+            return;
+          }
           const data = snapshot.data();
           const merged = { ...DEFAULT_SUBJECTS };
           
@@ -122,14 +150,16 @@ export const SubjectManager: React.FC<{
           } catch(e) {}
           setPendingDeletions({});
           setHasUnsavedChanges(false);
-        } else {
+        } else if (!hasUnsavedChangesRef.current) {
           setMappings(DEFAULT_SUBJECTS);
         }
         setLoading(false);
       },
       (error) => {
         console.error("Subject mapping listener error:", error);
-        setMappings(DEFAULT_SUBJECTS);
+        if (!hasUnsavedChangesRef.current) {
+          setMappings(DEFAULT_SUBJECTS);
+        }
         setLoading(false);
       }
     );
@@ -530,12 +560,12 @@ export const SubjectManager: React.FC<{
 
                       {/* Save & Apply Button Bar for Active Grade */}
                       {hasUnsavedChanges && (
-                        <div className="pt-4 border-t border-white/5 flex justify-center">
+                        <div className="pt-3 pb-2 border-t border-emerald-500/20 flex justify-center sticky bottom-0 bg-[#0f172a]/95 backdrop-blur-md z-20 rounded-b-2xl">
                           <motion.button
                             initial={{ scale: 0.95, opacity: 0 }}
                             animate={{ scale: 1, opacity: 1 }}
                             onClick={saveToFirebase}
-                            className="flex items-center gap-2 bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-emerald-300 text-black px-6 py-2.5 rounded-2xl text-xs font-black transition-all shadow-xl shadow-emerald-500/20 active:scale-95 cursor-pointer"
+                            className="flex items-center gap-2 bg-gradient-to-r from-emerald-500 to-emerald-400 hover:from-emerald-400 hover:to-emerald-300 text-black px-6 py-2.5 rounded-2xl text-xs font-black transition-all shadow-xl shadow-emerald-500/25 active:scale-95 cursor-pointer"
                           >
                             <Save size={15} />
                             <span>حفظ وتطبيق التغييرات لـ ({selectedGrade})</span>

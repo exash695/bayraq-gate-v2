@@ -887,41 +887,72 @@ export const generateSingleStudentPDF = (student: any) => {
 };
 
 export const getSubjectsForGrade = (grade: string, removedIds: string[] = [], customMapping: any = null) => {
-  if (customMapping) {
+  const safeRemoved = Array.isArray(removedIds) ? removedIds : [];
+  const isSubjectRemoved = (s: any) => {
+    if (!s) return true;
+    const sId = typeof s === 'string' ? s : (s.id || s.name || s.title || '');
+    const sName = typeof s === 'string' ? s : (s.name || s.title || s.id || '');
+    if (safeRemoved.includes(sId) || safeRemoved.includes(sName)) return true;
+    const normName = normalizeArabicText(sName);
+    if (safeRemoved.includes('computer') && (sId === 'computer' || normName.includes('حاسوب'))) return true;
+    if (safeRemoved.includes('french') && (sId === 'french' || normName.includes('فرنس'))) return true;
+    return false;
+  };
+
+  if (customMapping && typeof customMapping === 'object') {
     const cleanGrade = normalizeGradeName(grade) || grade;
     const stage = getStageFromGrade(cleanGrade || grade);
     let base: any[] = [];
-    
-    // Check if there's a specific mapping for this exact grade first (normalized)
+
     const normalizedGrade = normalizeArabicText(cleanGrade);
     const rawNormalized = normalizeArabicText(grade);
-    const mappingKey = Object.keys(customMapping).find(k => {
-      const normK = normalizeArabicText(k);
-      return normK === normalizedGrade || normK === rawNormalized || 
-             (normK && normalizedGrade && (normK.includes(normalizedGrade) || normalizedGrade.includes(normK))) ||
-             (normK && rawNormalized && (normK.includes(rawNormalized) || rawNormalized.includes(normK)));
-    });
+    const arrayKeys = Object.keys(customMapping).filter(k => Array.isArray(customMapping[k]));
+
+    // 1. Exact normalized match on canonical grade name (e.g. "السادس علمي" === "سادسعلمي")
+    let mappingKey = normalizedGrade
+      ? arrayKeys.find(k => normalizeArabicText(k) === normalizedGrade)
+      : undefined;
+
+    // 2. Exact match on raw input (e.g. "6s" or "1i")
+    if (!mappingKey && rawNormalized) {
+      mappingKey = arrayKeys.find(k => normalizeArabicText(k) === rawNormalized);
+    }
+
+    // 3. Canonicalized key match (e.g. customMapping only has "6s" while grade is "السادس علمي")
+    if (!mappingKey && normalizedGrade) {
+      mappingKey = arrayKeys.find(k => normalizeArabicText(normalizeGradeName(k)) === normalizedGrade);
+    }
+
+    // 4. Safe partial match only when both sides share the same educational stage
+    if (!mappingKey && normalizedGrade && normalizedGrade.length >= 4) {
+      mappingKey = arrayKeys.find(k => {
+        const normK = normalizeArabicText(k);
+        if (!normK || normK.length < 4) return false;
+        const kStage = getStageFromGrade(normalizeGradeName(k) || k);
+        if (stage && kStage && stage !== kStage) return false;
+        return normK.includes(normalizedGrade) || normalizedGrade.includes(normK);
+      });
+    }
 
     if (mappingKey && Array.isArray(customMapping[mappingKey])) {
       base = customMapping[mappingKey];
-    } else if (stage && customMapping[stage] && Array.isArray(customMapping[stage])) {
-      // Fallback to stage-level mapping
-      base = customMapping[stage];
     } else {
-      // Compatibility with older structure or direct stage names as keys
-      if (cleanGrade.includes('ابتدائي') || grade.includes('ابتدائي')) base = customMapping.primary;
-      else if (cleanGrade.includes('متوسط') || grade.includes('متوسط')) base = customMapping.intermediate;
-      else if (cleanGrade.includes('علمي') || grade.includes('علمي')) base = customMapping.scientific;
-      else if (cleanGrade.includes('أدبي') || grade.includes('أدبي')) base = customMapping.literary;
-      else base = customMapping.scientific;
+      const targetStageKey =
+        cleanGrade.includes('ابتدائي') || grade.includes('ابتدائي') ? 'primary' :
+        cleanGrade.includes('متوسط') || grade.includes('متوسط') ? 'intermediate' :
+        cleanGrade.includes('أدبي') || grade.includes('أدبي') || cleanGrade.includes('ادبي') || grade.includes('ادبي') ? 'literary' :
+        (cleanGrade.includes('علمي') || grade.includes('علمي') || stage === 'preparatory') ? 'scientific' :
+        stage;
+
+      if (targetStageKey && Array.isArray(customMapping[targetStageKey])) {
+        base = customMapping[targetStageKey];
+      } else if (stage && Array.isArray(customMapping[stage])) {
+        base = customMapping[stage];
+      }
     }
-    
+
     if (Array.isArray(base) && base.length > 0) {
-      return base.filter((s: any) => {
-        if (!s) return false;
-        const sId = typeof s === 'string' ? s : (s.id || s.name || s.title || '');
-        return !removedIds.includes(sId);
-      });
+      return base.filter(s => !isSubjectRemoved(s));
     }
   }
 
@@ -997,7 +1028,13 @@ export const getSubjectsForGrade = (grade: string, removedIds: string[] = [], cu
   }
   
   // Filter out removed subjects
-  return baseSubjects.filter(s => !removedIds.includes(s.id));
+  return baseSubjects.filter(s => {
+    if (safeRemoved.includes(s.id) || safeRemoved.includes(s.name)) return false;
+    const normName = normalizeArabicText(s.name);
+    if (safeRemoved.includes('computer') && (s.id === 'computer' || normName.includes('حاسوب'))) return false;
+    if (safeRemoved.includes('french') && (s.id === 'french' || normName.includes('فرنس'))) return false;
+    return true;
+  });
 };
 
 export const calculateStudentFinancials = (stu: any, tuitionFee: number, discountRates: Record<string, number>) => {

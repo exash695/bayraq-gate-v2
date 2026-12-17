@@ -1613,18 +1613,20 @@ async function startServer() {
   // Helper to resolve canonical school ID from ID or school name
   const resolveCanonicalSchoolId = (input?: string | null): string => {
     if (!input) return 'school1';
-    const s = String(input).trim();
+    let s = String(input).trim();
+    const lower = s.toLowerCase().replace(/-(boys|girls)$/i, '');
     if (s.includes('يمامة')) return 'school6';
     if (s.includes('نخبة')) return 'school2';
     if (s.includes('نون')) return 'school3';
     if (s.includes('نبأ')) return 'school4';
     if (s.includes('عقيل')) return 'school5';
     if (s.includes('جواهري')) return 'school7';
-    if (s.includes('ابداعنا')) return 'school8';
-    if (s.includes('أوائل') || s.includes('اوائل') || s === 'school_awail_ghamas' || s === 'ghamas_awail') return 'school1';
-    if (s.startsWith('school') && /^school[1-8]$/.test(s)) return s;
-    if (s === 'general' || s === 'academy') return 'general';
-    return s;
+    if (s.includes('ابداعنا') || s.includes('إبداعنا')) return 'school8';
+    if (s.includes('أوائل') || s.includes('اوائل') || lower === 'school_awail_ghamas' || lower === 'ghamas_awail' || lower === 's_awail_ghamas' || lower === 's1') return 'school1';
+    if (/^s[2-8]$/.test(lower)) return `school${lower.slice(1)}`;
+    if (/^school[1-8]$/.test(lower)) return lower;
+    if (lower === 'general' || lower === 'academy') return 'general';
+    return s.replace(/-(boys|girls)$/i, '');
   };
 
   // Helper to ensure school exists (FK safety)
@@ -7049,10 +7051,11 @@ async function startServer() {
   // إضافة إعلان جديد
   app.post('/api/broadcasts', async (req, res) => {
     try {
-      const { id, schoolId, message, targetGrades, targetSection, targetSections, author, subject, targetLocation, durationHours, expiryDate: customExpiry, audioUrl, targetRoles } = req.body;
+      const { id, schoolId, message, targetGrades, targetSection, targetSections, author, subject, targetLocation, durationHours, expiryDate: customExpiry, audioUrl, imageUrl, image_url, targetRoles } = req.body;
+      const resolvedImageUrl = imageUrl || image_url || null;
       
-      if ((!message || (typeof message === 'string' && !message.trim())) && !audioUrl) {
-        return res.status(400).json({ success: false, message: "محتوى الرسالة النصية أو التسجيل الصوتي مطلوب" });
+      if ((!message || (typeof message === 'string' && !message.trim())) && !audioUrl && !resolvedImageUrl) {
+        return res.status(400).json({ success: false, message: "محتوى الرسالة النصية أو الصورة أو التسجيل الصوتي مطلوب" });
       }
 
       let expiryDate: Date;
@@ -7097,19 +7100,37 @@ async function startServer() {
         cleanTargetRoles = [targetRoles];
       }
 
+      const fallbackMessage = resolvedImageUrl
+        ? 'إعلان مصور من الإذاعة المدرسية 🖼️'
+        : 'تسجيل صوتی من الإذاعة المدرسية 📻';
+      const finalMessage = typeof message === 'string' && message.trim()
+        ? message.trim()
+        : (message && String(message).trim() ? String(message).trim() : fallbackMessage);
+
       const result = await db.insert(school_announcements).values({
         id: broadcastId,
         schoolId: effectiveSchoolId,
-        message: typeof message === 'string' ? message.trim() : (message ? String(message) : 'تسجيل صوتی من الإذاعة المدرسية 📻'),
+        message: finalMessage,
         targetGrades: cleanTargetGrades,
         author: author || 'الإدارة المدرسية',
         subject: subject || 'الإذاعة المدرسية',
         targetLocation: targetLocation || 'ticker',
         audioUrl: audioUrl || null,
+        imageUrl: resolvedImageUrl,
         targetRoles: cleanTargetRoles,
         expiryDate: expiryDate,
         timestampMs: Date.now(),
         createdAt: new Date()
+      }).onConflictDoUpdate({
+        target: school_announcements.id,
+        set: {
+          message: finalMessage,
+          targetGrades: cleanTargetGrades,
+          audioUrl: audioUrl || null,
+          imageUrl: resolvedImageUrl,
+          targetRoles: cleanTargetRoles,
+          expiryDate: expiryDate,
+        }
       }).returning();
 
       const created = {
@@ -7130,7 +7151,7 @@ async function startServer() {
   app.patch('/api/broadcasts/:id', async (req, res) => {
     try {
       const { id } = req.params;
-      const { message, targetGrades, expiryDate: customExpiry } = req.body;
+      const { message, targetGrades, expiryDate: customExpiry, imageUrl, image_url } = req.body;
       const updateData: any = {};
       if (message !== undefined) updateData.message = message;
       if (targetGrades !== undefined) {
@@ -7138,6 +7159,9 @@ async function startServer() {
       }
       if (customExpiry !== undefined) {
         updateData.expiryDate = new Date(typeof customExpiry === 'number' ? customExpiry : customExpiry);
+      }
+      if (imageUrl !== undefined || image_url !== undefined) {
+        updateData.imageUrl = (imageUrl ?? image_url) || null;
       }
 
       if (Object.keys(updateData).length === 0) {
@@ -7189,13 +7213,18 @@ async function startServer() {
   app.get('/api/teachers', async (req, res) => {
     try {
       const { schoolId } = req.query;
-      let queryBuilder = db.select().from(teachers);
-      
-      if (schoolId && schoolId !== 'all') {
-        queryBuilder = queryBuilder.where(eq(teachers.schoolId, schoolId as string)) as any;
+      const rawSchool = String(schoolId || '').trim();
+      const results = await db.select().from(teachers).orderBy(asc(teachers.name));
+
+      if (rawSchool && rawSchool.toLowerCase() !== 'all' && rawSchool.toLowerCase() !== 'global') {
+        const targetCanonical = resolveCanonicalSchoolId(rawSchool).toLowerCase();
+        const filtered = results.filter((t: any) => {
+          if (!t || !t.schoolId) return false;
+          return resolveCanonicalSchoolId(t.schoolId).toLowerCase() === targetCanonical;
+        });
+        return res.json({ success: true, teachers: filtered });
       }
-      
-      const results = await queryBuilder.orderBy(asc(teachers.name));
+
       res.json({ success: true, teachers: results });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
@@ -7207,6 +7236,9 @@ async function startServer() {
     try {
       const { teacherStage, ...teacherData } = req.body;
       const id = teacherData.id || `tch_${Date.now()}`;
+      if (teacherData.schoolId) {
+        teacherData.schoolId = resolveCanonicalSchoolId(teacherData.schoolId);
+      }
       
       await db.insert(teachers).values({
         ...teacherData,
@@ -7237,6 +7269,9 @@ async function startServer() {
     try {
       const { id } = req.params;
       const { teacherStage, ...updateData } = req.body;
+      if (updateData.schoolId) {
+        updateData.schoolId = resolveCanonicalSchoolId(updateData.schoolId);
+      }
       
       await db.update(teachers)
         .set({ ...updateData, updatedAt: new Date() })
@@ -9572,15 +9607,19 @@ async function startServer() {
   }
 
   const areSchoolsCompatible = (codeSchoolId?: string | null, requestedSchoolId?: string | null): boolean => {
-    if (!codeSchoolId || !requestedSchoolId) return true;
     const norm = (s: string) => {
-      const cleaned = s.trim().toLowerCase();
-      if (cleaned === 'school_awail_ghamas' || cleaned === 'ghamas_awail') return 'school1';
-      return cleaned.replace('-boys', '').replace('-girls', '');
+      const cleaned = s.trim().toLowerCase().replace(/-(boys|girls)$/i, '');
+      if (cleaned === 'school_awail_ghamas' || cleaned === 'ghamas_awail' || cleaned === 's_awail_ghamas' || cleaned === 's1') return 'school1';
+      if (/^s[2-8]$/.test(cleaned)) return `school${cleaned.slice(1)}`;
+      if (cleaned === 'academy') return 'general';
+      return cleaned;
     };
-    const nCode = norm(codeSchoolId);
-    const nReq = norm(requestedSchoolId);
-    if (nCode === 'all' || nReq === 'all' || nCode === 'general' || nReq === 'general' || nCode === 'global' || nReq === 'global') return true;
+    const nReq = requestedSchoolId ? norm(requestedSchoolId) : '';
+    // Only allow cross-school lookup when caller explicitly does not target a specific school
+    if (!nReq || nReq === 'all' || nReq === 'global') return true;
+    const nCode = codeSchoolId ? norm(codeSchoolId) : '';
+    if (!nCode) return false;
+    // Strict isolation: 'general' (Digital Academy) MUST NOT match regular schools and vice versa
     return nCode === nReq;
   };
 
@@ -9880,9 +9919,9 @@ async function startServer() {
         if (tchs.length === 0) {
           try {
             const allTchs = await db.select().from(teachers);
-            const matched = allTchs.find(t => {
+            tchs = allTchs.filter(t => {
               if (!t) return false;
-              if (t.code === code || t.id === code || String(t.code).toUpperCase() === cleanCode) return true;
+              if (t.code === code || t.id === code || String(t.code || '').trim().toUpperCase() === cleanCode) return true;
               let classCodesVal: any = t.classCodes;
               if (typeof classCodesVal === 'string') {
                 try { classCodesVal = JSON.parse(classCodesVal); } catch {}
@@ -9895,45 +9934,46 @@ async function startServer() {
               }
               return false;
             });
-            if (matched) tchs = [matched];
           } catch (err) {
             console.error('Error finding teacher by class code:', err);
           }
         }
 
-        // Check users table for teachers
+        // Check users table for teachers (preserve actual schoolId; do NOT adopt targetSchoolId blindly)
         if (tchs.length === 0) {
           try {
             const userTeachers = await db.select().from(users).where(or(eq(users.code, code), eq(users.code, cleanCode), eq(users.id, code), eq(users.id, cleanCode)));
-            const tchUser = userTeachers.find(u => (u.role || '').toLowerCase() === 'teacher' || u.role === 'cadre');
-            if (tchUser) {
-              const meta = parseTeacherCodeMeta(cleanCode);
-              tchs = [{
-                id: tchUser.id,
-                name: tchUser.name || tchUser.displayName || `أستاذ ${meta.subject}`,
-                code: tchUser.code || cleanCode,
-                schoolId: tchUser.schoolId || targetSchoolId || 'school1',
-                subject: tchUser.subject || meta.subject,
-                grade: tchUser.grade || meta.grade,
-                classes: tchUser.classes || meta.classes,
-                isActive: tchUser.isActive !== false
-              }];
-            }
+            tchs = userTeachers
+              .filter(u => (u.role || '').toLowerCase() === 'teacher' || u.role === 'cadre')
+              .map(tchUser => {
+                const meta = parseTeacherCodeMeta(cleanCode);
+                return {
+                  id: tchUser.id,
+                  name: tchUser.name || tchUser.displayName || `أستاذ ${meta.subject}`,
+                  code: tchUser.code || cleanCode,
+                  schoolId: tchUser.schoolId || '',
+                  subject: tchUser.subject || meta.subject,
+                  grade: tchUser.grade || meta.grade,
+                  classes: tchUser.classes || meta.classes,
+                  isActive: tchUser.isActive !== false
+                };
+              });
           } catch {}
         }
 
         if (tchs.length === 0) {
           const actCodes = await db.select().from(activation_codes).where(or(eq(activation_codes.code, code), eq(activation_codes.code, cleanCode)));
-          activationList = actCodes.filter(a => (a.role || '').toLowerCase().includes('teacher'));
+          activationList = actCodes.filter(a => {
+            if (!(a.role || '').toLowerCase().includes('teacher')) return false;
+            if (targetSchoolId && targetSchoolId !== 'all') {
+              return areSchoolsCompatible(a.schoolId, targetSchoolId);
+            }
+            return true;
+          });
         }
 
         if (tchs.length > 0) {
-          const isAcademyLogin =
-            cleanCode.startsWith('PROF-') ||
-            targetSchoolId === 'general' ||
-            targetSchoolId === 'academy';
-
-          if (targetSchoolId && targetSchoolId !== 'all' && !isAcademyLogin) {
+          if (targetSchoolId && targetSchoolId !== 'all') {
             const compatible = tchs.filter(t => areSchoolsCompatible(t.schoolId, targetSchoolId));
             if (compatible.length > 0) {
               teacherDirectList = compatible;
@@ -10071,7 +10111,7 @@ async function startServer() {
           });
         }
 
-        const effectiveSchoolId = tch.schoolId || targetSchoolId || 'school1';
+        const effectiveSchoolId = resolveCanonicalSchoolId(tch.schoolId || targetSchoolId || 'school1');
         if (tch.isBanned || await checkBanned(tch.id)) {
           return res.status(400).json({ success: false, isBanned: true, message: 'ACCOUNT_BANNED' });
         }
@@ -10138,7 +10178,7 @@ async function startServer() {
           });
         }
 
-        if (targetSchoolId && act.schoolId && !areSchoolsCompatible(act.schoolId, targetSchoolId)) {
+        if (targetSchoolId && targetSchoolId !== 'all' && !areSchoolsCompatible(act.schoolId, targetSchoolId)) {
           return res.status(400).json({ 
             success: false, 
             message: 'هذا الكود غير صحيح لهذه المدرسة، حيث تم توليده حصراً لمدرسة أخرى.' 
@@ -12236,26 +12276,113 @@ async function startServer() {
     }
   }
 
+  async function getSettingDocFromStore(id: string): Promise<any> {
+    try {
+      if (!isSystemTablesInitialized) {
+        await initSystemTablesAndPoses();
+      }
+      const rows = await withDbRetry(() =>
+        db.select().from(system_settings).where(eq(system_settings.key, id)).limit(1)
+      );
+      if (rows.length > 0 && rows[0].value && typeof rows[0].value === 'object') {
+        const val = { ...(rows[0].value as Record<string, any>), id };
+        settingsCache[id] = val;
+        return val;
+      }
+    } catch (err) {
+      console.warn(`[Settings PG Read Warning] (${id}):`, (err as any)?.message || err);
+    }
+    return settingsCache[id] || defaultSettingsData[id] || { id };
+  }
+
+  async function getAllSettingsFromStore(): Promise<Record<string, any>> {
+    const merged: Record<string, any> = { ...settingsCache };
+    try {
+      if (!isSystemTablesInitialized) {
+        await initSystemTablesAndPoses();
+      }
+      const rows = await withDbRetry(() => db.select().from(system_settings));
+      for (const r of rows) {
+        if (r?.key && r.value && typeof r.value === 'object') {
+          const val = { ...(r.value as Record<string, any>), id: r.key };
+          merged[r.key] = val;
+          settingsCache[r.key] = val;
+        }
+      }
+    } catch (err) {
+      console.warn('[Settings PG List Warning]:', (err as any)?.message || err);
+    }
+    return merged;
+  }
+
+  async function saveSettingDocToStore(id: string, payload: Record<string, any>, replace: boolean, updatedBy: string = 'system'): Promise<any> {
+    const existing = replace ? { id } : await getSettingDocFromStore(id);
+    const updated = {
+      ...(replace ? {} : existing),
+      ...payload,
+      id,
+      updatedAt: new Date().toISOString()
+    };
+
+    try {
+      if (!isSystemTablesInitialized) {
+        await initSystemTablesAndPoses();
+      }
+      await withDbRetry(() =>
+        db.insert(system_settings).values({
+          key: id,
+          value: updated,
+          updatedBy,
+          updatedAt: new Date()
+        }).onConflictDoUpdate({
+          target: system_settings.key,
+          set: {
+            value: updated,
+            updatedBy,
+            updatedAt: new Date()
+          }
+        })
+      );
+    } catch (err) {
+      console.warn(`[Settings PG Write Warning] (${id}):`, (err as any)?.message || err);
+    }
+
+    settingsCache[id] = updated;
+    saveSettingsToDisk();
+    return updated;
+  }
+
+  async function deleteSettingDocFromStore(id: string): Promise<void> {
+    try {
+      if (!isSystemTablesInitialized) {
+        await initSystemTablesAndPoses();
+      }
+      await withDbRetry(() => db.delete(system_settings).where(eq(system_settings.key, id)));
+    } catch (err) {
+      console.warn(`[Settings PG Delete Warning] (${id}):`, (err as any)?.message || err);
+    }
+    delete settingsCache[id];
+    saveSettingsToDisk();
+  }
+
   // --- /api/settings endpoints ---
-  app.get('/api/settings', (req, res) => {
-    const list = Object.values(settingsCache);
+  app.get('/api/settings', async (req, res) => {
+    const all = await getAllSettingsFromStore();
+    const list = Object.values(all);
     res.json({ success: true, settings: list, data: list });
   });
 
-  app.get('/api/settings/:id', (req, res) => {
+  app.get('/api/settings/:id', async (req, res) => {
     const { id } = req.params;
-    const doc = settingsCache[id] || defaultSettingsData[id] || { id };
+    const doc = await getSettingDocFromStore(id);
     res.json({ success: true, id, data: doc, [id]: doc, setting: doc });
   });
 
-  app.post('/api/settings', (req, res) => {
+  app.post('/api/settings', async (req, res) => {
     try {
       const body = req.body || {};
       const id = body.id || 'school_info';
-      const existing = settingsCache[id] || defaultSettingsData[id] || { id };
-      const updated = { ...existing, ...body, id, updatedAt: new Date().toISOString() };
-      settingsCache[id] = updated;
-      saveSettingsToDisk();
+      const updated = await saveSettingDocToStore(id, body, false, (req as any).user?.email || 'system');
       realtimeServerInstance?.broadcastManual('settings', id, 'UPDATE', updated);
       res.json({ success: true, id, data: updated, [id]: updated, setting: updated });
     } catch (error: any) {
@@ -12263,14 +12390,11 @@ async function startServer() {
     }
   });
 
-  app.post('/api/settings/:id', (req, res) => {
+  app.post('/api/settings/:id', async (req, res) => {
     try {
       const { id } = req.params;
       const body = req.body || {};
-      const existing = settingsCache[id] || defaultSettingsData[id] || { id };
-      const updated = { ...existing, ...body, id, updatedAt: new Date().toISOString() };
-      settingsCache[id] = updated;
-      saveSettingsToDisk();
+      const updated = await saveSettingDocToStore(id, body, false, (req as any).user?.email || 'system');
       realtimeServerInstance?.broadcastManual('settings', id, 'UPDATE', updated);
       res.json({ success: true, id, data: updated, [id]: updated, setting: updated });
     } catch (error: any) {
@@ -12278,14 +12402,11 @@ async function startServer() {
     }
   });
 
-  app.patch('/api/settings/:id', (req, res) => {
+  app.patch('/api/settings/:id', async (req, res) => {
     try {
       const { id } = req.params;
       const updates = req.body || {};
-      const existing = settingsCache[id] || defaultSettingsData[id] || { id };
-      const updated = { ...existing, ...updates, id, updatedAt: new Date().toISOString() };
-      settingsCache[id] = updated;
-      saveSettingsToDisk();
+      const updated = await saveSettingDocToStore(id, updates, false, (req as any).user?.email || 'system');
       realtimeServerInstance?.broadcastManual('settings', id, 'UPDATE', updated);
       res.json({ success: true, id, data: updated, [id]: updated, setting: updated });
     } catch (error: any) {
@@ -12293,13 +12414,11 @@ async function startServer() {
     }
   });
 
-  app.put('/api/settings/:id', (req, res) => {
+  app.put('/api/settings/:id', async (req, res) => {
     try {
       const { id } = req.params;
       const updates = req.body || {};
-      const updated = { ...updates, id, updatedAt: new Date().toISOString() };
-      settingsCache[id] = updated;
-      saveSettingsToDisk();
+      const updated = await saveSettingDocToStore(id, updates, true, (req as any).user?.email || 'system');
       realtimeServerInstance?.broadcastManual('settings', id, 'UPDATE', updated);
       res.json({ success: true, id, data: updated, [id]: updated, setting: updated });
     } catch (error: any) {
@@ -12307,11 +12426,10 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/settings/:id', (req, res) => {
+  app.delete('/api/settings/:id', async (req, res) => {
     try {
       const { id } = req.params;
-      delete settingsCache[id];
-      saveSettingsToDisk();
+      await deleteSettingDocFromStore(id);
       realtimeServerInstance?.broadcastManual('settings', id, 'DELETE', { id });
       res.json({ success: true, id });
     } catch (error: any) {
@@ -12320,13 +12438,14 @@ async function startServer() {
   });
 
   // --- /api/system_config endpoints ---
-  app.get('/api/system_config', (req, res) => {
-    res.json({ success: true, data: settingsCache });
+  app.get('/api/system_config', async (req, res) => {
+    const all = await getAllSettingsFromStore();
+    res.json({ success: true, data: all });
   });
 
-  app.get('/api/system_config/:id', (req, res) => {
+  app.get('/api/system_config/:id', async (req, res) => {
     const { id } = req.params;
-    const doc = settingsCache[id] || defaultSettingsData[id] || { id };
+    const doc = await getSettingDocFromStore(id);
     res.json({ success: true, id, data: doc, [id]: doc, config: doc });
   });
 
@@ -12334,10 +12453,7 @@ async function startServer() {
     try {
       const body = req.body || {};
       const id = req.params.id || body.id || 'remote_control';
-      const existing = settingsCache[id] || defaultSettingsData[id] || { id };
-      const updated = { ...existing, ...body, id, updatedAt: new Date().toISOString() };
-      settingsCache[id] = updated;
-      saveSettingsToDisk();
+      const updated = await saveSettingDocToStore(id, body, false, (req as any).user?.email || 'system');
       try {
         await db.insert(firestore_docs).values({
           path: `system_config/${id}`,
@@ -12362,10 +12478,7 @@ async function startServer() {
     try {
       const { id } = req.params;
       const updates = req.body || {};
-      const existing = settingsCache[id] || defaultSettingsData[id] || { id };
-      const updated = { ...existing, ...updates, id, updatedAt: new Date().toISOString() };
-      settingsCache[id] = updated;
-      saveSettingsToDisk();
+      const updated = await saveSettingDocToStore(id, updates, false, (req as any).user?.email || 'system');
       try {
         await db.insert(firestore_docs).values({
           path: `system_config/${id}`,
@@ -12390,9 +12503,7 @@ async function startServer() {
     try {
       const { id } = req.params;
       const updates = req.body || {};
-      const updated = { ...updates, id, updatedAt: new Date().toISOString() };
-      settingsCache[id] = updated;
-      saveSettingsToDisk();
+      const updated = await saveSettingDocToStore(id, updates, true, (req as any).user?.email || 'system');
       try {
         await db.insert(firestore_docs).values({
           path: `system_config/${id}`,
@@ -12414,24 +12525,22 @@ async function startServer() {
   });
 
   // --- /api/system_settings endpoints ---
-  app.get('/api/system_settings', (req, res) => {
-    res.json({ success: true, data: settingsCache });
+  app.get('/api/system_settings', async (req, res) => {
+    const all = await getAllSettingsFromStore();
+    res.json({ success: true, data: all });
   });
 
-  app.get('/api/system_settings/:id', (req, res) => {
+  app.get('/api/system_settings/:id', async (req, res) => {
     const { id } = req.params;
-    const doc = settingsCache[id] || defaultSettingsData[id] || { id };
+    const doc = await getSettingDocFromStore(id);
     res.json({ success: true, id, data: doc, [id]: doc, setting: doc });
   });
 
-  app.patch('/api/system_settings/:id', (req, res) => {
+  app.patch('/api/system_settings/:id', async (req, res) => {
     try {
       const { id } = req.params;
       const updates = req.body || {};
-      const existing = settingsCache[id] || defaultSettingsData[id] || { id };
-      const updated = { ...existing, ...updates, id, updatedAt: new Date().toISOString() };
-      settingsCache[id] = updated;
-      saveSettingsToDisk();
+      const updated = await saveSettingDocToStore(id, updates, false, (req as any).user?.email || 'system');
       realtimeServerInstance?.broadcastManual('system_settings', id, 'UPDATE', updated);
       res.json({ success: true, id, data: updated });
     } catch (error: any) {
@@ -12439,14 +12548,11 @@ async function startServer() {
     }
   });
 
-  app.post('/api/system_settings', (req, res) => {
+  app.post('/api/system_settings', async (req, res) => {
     try {
       const body = req.body || {};
       const id = body.id || 'general';
-      const existing = settingsCache[id] || defaultSettingsData[id] || { id };
-      const updated = { ...existing, ...body, id, updatedAt: new Date().toISOString() };
-      settingsCache[id] = updated;
-      saveSettingsToDisk();
+      const updated = await saveSettingDocToStore(id, body, false, (req as any).user?.email || 'system');
       realtimeServerInstance?.broadcastManual('system_settings', id, 'UPDATE', updated);
       res.json({ success: true, id, data: updated });
     } catch (error: any) {
@@ -12454,13 +12560,11 @@ async function startServer() {
     }
   });
 
-  app.put('/api/system_settings/:id', (req, res) => {
+  app.put('/api/system_settings/:id', async (req, res) => {
     try {
       const { id } = req.params;
       const updates = req.body || {};
-      const updated = { ...updates, id, updatedAt: new Date().toISOString() };
-      settingsCache[id] = updated;
-      saveSettingsToDisk();
+      const updated = await saveSettingDocToStore(id, updates, true, (req as any).user?.email || 'system');
       realtimeServerInstance?.broadcastManual('system_settings', id, 'UPDATE', updated);
       res.json({ success: true, id, data: updated });
     } catch (error: any) {
@@ -13257,9 +13361,10 @@ app.delete('/api/system_errors/:id', async (req, res) => {
 
   app.post('/api/school-announcements', async (req, res) => {
     try {
-      const { id, schoolId, message, targetGrades, author, subject, targetLocation, durationHours, expiryDate: customExpiry } = req.body;
+      const { id, schoolId, message, targetGrades, author, subject, targetLocation, durationHours, expiryDate: customExpiry, audioUrl, imageUrl, image_url, targetRoles } = req.body;
+      const resolvedImageUrl = imageUrl || image_url || null;
       
-      if (!message || (typeof message === 'string' && !message.trim())) {
+      if ((!message || (typeof message === 'string' && !message.trim())) && !audioUrl && !resolvedImageUrl) {
         return res.status(400).json({ success: false, message: "محتوى الرسالة مطلوب" });
       }
 
@@ -13287,14 +13392,21 @@ app.delete('/api/system_errors/:id', async (req, res) => {
         cleanTargetGrades = ['الجميع'];
       }
 
+      const finalMessage = typeof message === 'string' && message.trim()
+        ? message.trim()
+        : (resolvedImageUrl ? 'إعلان مصور من الإذاعة المدرسية 🖼️' : 'تسجيل صوتي من الإذاعة المدرسية 📻');
+
       const result = await db.insert(school_announcements).values({
         id: broadcastId,
         schoolId: effectiveSchoolId,
-        message: typeof message === 'string' ? message.trim() : String(message),
+        message: finalMessage,
         targetGrades: cleanTargetGrades,
         author: author || 'الإدارة المدرسية',
         subject: subject || 'الإذاعة المدرسية',
         targetLocation: targetLocation || 'ticker',
+        audioUrl: audioUrl || null,
+        imageUrl: resolvedImageUrl,
+        targetRoles: Array.isArray(targetRoles) && targetRoles.length > 0 ? targetRoles : ['all'],
         expiryDate: expiryDate,
         timestampMs: Date.now(),
         createdAt: new Date()
@@ -13547,7 +13659,7 @@ app.delete('/api/system_errors/:id', async (req, res) => {
           displayName: decoded.name || 'مستخدم',
           name: decoded.name || 'مستخدم',
           role: decoded.role || 'student',
-          schoolId: decoded.schoolId || 'general',
+          schoolId: decoded.schoolId || '',
           grade: decoded.grade || 'سادس علمي'
         }
       });
@@ -17195,6 +17307,7 @@ app.post('/api/admin/maintenance/purge-cache', async (req, res) => {
   try {
     await sqlRaw`ALTER TABLE school_announcements DROP CONSTRAINT IF EXISTS school_announcements_school_id_fkey;`;
     await sqlRaw`ALTER TABLE school_announcements ADD COLUMN IF NOT EXISTS "audio_url" text;`;
+    await sqlRaw`ALTER TABLE school_announcements ADD COLUMN IF NOT EXISTS "image_url" text;`;
     await sqlRaw`ALTER TABLE school_announcements ADD COLUMN IF NOT EXISTS "target_roles" jsonb DEFAULT '[]'::jsonb;`;
   } catch (schemaErr) {
     console.warn("[school_announcements schema update warning]", schemaErr);
