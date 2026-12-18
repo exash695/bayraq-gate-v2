@@ -1,4 +1,3 @@
-import jsPDF from 'jspdf';
 import { printHTML, exportToExcel, saveOrSharePDF } from '../lib/exportUtils';
 
 export const cleanParentStudentName = (name?: string): string => {
@@ -856,7 +855,8 @@ export const printStudentCards = (
   printHTML(fullHtml, `Bairaq_Student_Cards_${Date.now()}.pdf`);
 };
 
-export const generateSingleStudentPDF = (student: any) => {
+export const generateSingleStudentPDF = async (student: any) => {
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({
     orientation: 'landscape',
     unit: 'mm',

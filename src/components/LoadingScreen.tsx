@@ -28,9 +28,15 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   const handleFinish = useCallback(() => {
     if (finishedRef.current) return;
     finishedRef.current = true;
+    try {
+      sessionStorage.setItem('bayraq_intro_played', 'true');
+    } catch {}
     if (videoRef.current) {
       try {
         videoRef.current.pause();
+        videoRef.current.removeAttribute('src');
+        videoRef.current.querySelectorAll('source').forEach((s) => s.removeAttribute('src'));
+        videoRef.current.load();
       } catch (err) {}
     }
     if (onFinish) {
@@ -45,9 +51,21 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     handleFinish();
   }, [handleFinish]);
 
-  // Attempt to play video on mount
+  // Attempt to play video on mount (with fast stall & slow-network/reduced-motion protection)
   useEffect(() => {
     finishedRef.current = false;
+    try {
+      if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+        handleFinish();
+        return;
+      }
+      const conn = (navigator as any)?.connection || (navigator as any)?.mozConnection || (navigator as any)?.webkitConnection;
+      if (conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g') {
+        handleFinish();
+        return;
+      }
+    } catch {}
+
     if (videoSrc === 'none') {
       setVideoFailed(true);
       return;
@@ -56,10 +74,17 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     const videoEl = videoRef.current;
     if (!videoEl) return;
 
-    // Failsafe timer: video duration is 4 seconds, so failsafe at 4.2s max
+    // Stall guard: if video has not started advancing within 2.2s on slow phones, skip immediately
+    const stallTimer = setTimeout(() => {
+      if (videoEl.paused || videoEl.currentTime === 0 || videoEl.readyState < 2) {
+        handleFinish();
+      }
+    }, 2200);
+
+    // Hard failsafe cap
     const failsafeTimer = setTimeout(() => {
       handleFinish();
-    }, 4200);
+    }, 3900);
 
     const playPromise = videoEl.play();
     if (playPromise !== undefined) {
@@ -72,13 +97,13 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
           videoEl.muted = true;
           setIsMuted(true);
           videoEl.play().catch(() => {
-            // If completely cannot play, trigger fallback
             setVideoFailed(true);
           });
         });
     }
 
     return () => {
+      clearTimeout(stallTimer);
       clearTimeout(failsafeTimer);
     };
   }, [videoSrc, handleFinish]);
@@ -139,7 +164,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
             playsInline
             autoPlay
             muted={isMuted}
-            preload="auto"
+            preload="metadata"
             className="w-full h-full object-cover sm:object-contain bg-black"
             onLoadedData={() => setIsVideoLoaded(true)}
             onPlaying={() => setHasStartedPlaying(true)}

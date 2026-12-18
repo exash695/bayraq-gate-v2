@@ -1,100 +1,49 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
-import ReactMarkdown from "react-markdown";
-import { Document, Page, pdfjs } from "react-pdf";
-import "react-pdf/dist/Page/AnnotationLayer.css";
-import "react-pdf/dist/Page/TextLayer.css";
+import React, { useState, useEffect, useRef, useMemo, Suspense } from "react";
 import { motion, AnimatePresence } from 'motion/react';
-import { useWebRTCStream } from '../../hooks/useWebRTCStream';
-import { sounds } from "../../lib/sounds";
-import { GlobalAnnouncementsBanner } from '../GlobalAnnouncementsBanner';
-import { GlobalAnnouncementsPopup } from '../GlobalAnnouncementsPopup';
-import { useRemoteConfig } from '../../services/remoteConfig';
-import { SeasonalThemeBanner } from "../SeasonalThemeBanner";
-import { TeacherAIAssistant } from "../TeacherAIAssistant";
-import { copyToClipboard } from "../../utils/clipboard";
-import { AIEnhancedRadar } from "../AIEnhancedRadar";
-import { AIQuestionAssistantModal } from "../AIQuestionAssistantModal";
-import { AIPaperExtractorModal } from "../AIPaperExtractorModal";
 import {
-  collection,
-  query,
-  onSnapshot,
   addDoc,
-  serverTimestamp,
-  where,
-  orderBy,
-  getDocs,
-  getDoc,
-  doc,
-  setDoc,
-  increment,
-  updateDoc,
-  deleteDoc,
-  arrayUnion,
-  ref,
-  uploadBytesResumable,
-  getDownloadURL,
+  collection,
   db,
-  auth,
-  storage,
+  doc,
+  increment,
+  serverTimestamp,
+  updateDoc,
 } from "../../lib/firebase";
-import { handleFirestoreError, OperationType } from "../../lib/firestoreUtils";
-import { academicService } from "../../services/academicService";
-import { compressImage } from "../../utils/imageCompressor";
 import {
-  computeExcellencePoints,
-  computeAcademicIdentity,
-  getLevelData,
-  OUTSTANDING_BADGES,
-  getSubjectsForGrade,
-} from "../../utils/studentUtils";
-import {
-  Rss, FolderOpen, Megaphone, GraduationCap, ArrowRight, Star, LayoutGrid, BookOpen,
-  Award, Trophy, Crown, Languages, Sigma, Zap, Laptop, Calculator, Globe, Palette,
-  Briefcase, Library, Dna, Earth, Atom, Variable, Book, FlaskConical, Microscope,
-  ScrollText, User, ShieldCheck, Users, Pin, Lock, Bell, Sparkles, Feather, Compass,
-  Landmark, LineChart, Plus, Activity, BookOpenText, AlertCircle, Shirt, Camera,
-  MonitorPlay, Layers, FileUp, FileText, CheckCircle, Video, Radio, Edit2, Trash2,
-  Coffee, RefreshCw, FlipHorizontal, Upload, Eye, Save, Heart, MessageCircle, Share2,
-  MoreHorizontal, Image as ImageIcon, School as SchoolIcon, Calendar, X, ChevronLeft,
-  ChevronRight, ChevronDown, ChevronUp, Mic, MicOff, VideoOff, ThumbsUp, Send, Clock,
-  HelpCircle, Hand as HandIcon, PenTool, Search, Filter, MailQuestion, ShieldAlert,
-  Database, Bot, ClipboardCheck, Play, Target, Terminal, Bug, Info, Unlock, Download,
-  Minimize2, Scan, XCircle, MessageSquare
+  ArrowRight,
+  Award,
+  Camera,
+  CheckCircle,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  FileText,
+  Hand as HandIcon,
+  HelpCircle,
+  Lock,
+  Maximize2,
+  MessageCircle,
+  Mic,
+  MicOff,
+  MonitorPlay,
+  PenTool,
+  Play,
+  Radio,
+  Send,
+  ThumbsUp,
+  User,
+  Users,
+  Video,
+  VideoOff,
+  X,
+  Zap,
+  Sparkles,
+  RefreshCw,
 } from "lucide-react";
-import { SchoolContent } from "../SchoolContent";
-import { BroadcastTicker } from "../BroadcastTicker";
-import { StudentLounge } from "../StudentLounge";
-import { StudentSupportForm } from "../StudentSupportForm";
-import { StudentSchedule } from "../StudentSchedule";
-import { ScheduleAlerter } from "../ScheduleAlerter";
-import { ConfirmDialog } from "../ConfirmDialog";
-import StrictContentViewer from "../StrictContentViewer";
-import { Station1Viewer } from "../Station1Viewer";
-import { SixthAcademyPro } from "../SixthAcademyPro";
-import { TransformerLogsViewer } from "../TransformerLogsViewer";
-import { BerqCharacter } from "../BerqCharacterManager";
-import { safeStorage, safeSessionStorage } from '../../lib/storage';
-import { processPdfInForeground, parseLiteralTextToBlocks } from "../../utils/pdfProcessor";
-import { SixtySecondChallenge } from "../SixtySecondChallenge";
-import { TeacherQuestionBank } from "../TeacherQuestionBank";
-import DevDashboard from "../DevDashboard";
-import { VerticalScrollPicker } from "./VerticalScrollPicker";
-import { RevealBlock, RenderTextWithTags } from "./RevealBlock";
-import { VideoComments } from "./VideoComments";
-import { PostCommentsSection } from "./PostCommentsSection";
-import { pushSocialNotification } from "./SocialNotifications";
-import {
-  sanitizeForFirestore,
-  stopStoryAudio,
-  playStoryAudio,
-  initStoryAudioContext,
-  getSimulatedFileContent,
-  generateQuestionsForDocument,
-  getSanitizedVideoUrl,
-} from "./utils";
-import type { Teacher, MaterialField, Post, SchoolPlatformProps, PlatformTab, HandRaiseRequest, LiveQuestion } from "./types";
+import { getSanitizedVideoUrl } from "./utils";
 import { useSchoolPlatform } from "./SchoolPlatformContext";
+
+const LazyPdfDocumentView = React.lazy(() => import("./LazyPdfViewer"));
 
 export const StudentLiveWatchTab: React.FC = () => {
   const { activeLiveQuiz, boardColor, boardImageScale, boardTool, camEnabled, cameraLayout, captureAndSyncPdf, clickingLiveReaction, currentShape, draw, floatingEmojis, getCurrentUserId, grade, gradeName, handRaises, handleDownloadBoard, handleDraw, handleSendLiveStreamReaction, handleStartDrawing, isLiveActive, isTeacher, isWhiteboardActive, isWindowObscured, laserPosition, liveTitle, micEnabled, onPipDragStart, onUpdateProfile, pdfFile, pdfPageNumber, pdfScale, pinnedQuestion, pipPosition, pipShape, realLiveAttendees, remoteStream, renderStroke, renderWhiteboardBackground, resolvedSchoolId, savedStudentNotes, schoolId, setActiveTab, setBoardColor, setBoardTool, setHandRaises, setLiveQuestions, setPdfNumPages, setPipShape, setSavedStudentNotes, setStudentLocalCamActive, setStudentLocalMicActive, setStudentPrivateNotes, setStudentQuizAnswered, setStudentQuizCorrect, setWhiteboardStrokes, sharedPdfPageBase64, showToast, startDrawing, stopDrawing, studentCanDraw, studentLiveControls, studentLocalCamActive, studentLocalMicActive, studentPrivateNotes, studentQuizAnswered, studentWatchSeconds, targetBroadcastGrade, teacherCameraEnabled, teacherMicEnabled, teacherVideoRef, userProfile, whiteboardImage, whiteboardStrokes } = useSchoolPlatform();
@@ -296,30 +245,24 @@ export const StudentLiveWatchTab: React.FC = () => {
                             </div>
                           )}
                         {whiteboardImage === "pdf_viewer" && pdfFile && (
-                          <>
-                            <div className="absolute inset-0 z-0 flex items-center justify-center bg-zinc-900 pointer-events-auto overflow-auto no-scrollbar">
-                              <Document
+                          <div className="absolute inset-0 z-0 flex items-center justify-center bg-zinc-900 pointer-events-auto overflow-auto no-scrollbar">
+                            <Suspense fallback={<div className="text-white text-xs font-bold">جاري تحميل الملف...</div>}>
+                              <LazyPdfDocumentView
                                 file={pdfFile}
-                                onLoadSuccess={({ numPages }) =>
-                                  setPdfNumPages(numPages)
-                                }
+                                numPages={null}
+                                pageNumber={pdfPageNumber}
+                                scale={pdfScale}
+                                height={typeof window !== "undefined" ? window.innerHeight * 0.6 : 480}
+                                onLoadSuccess={({ numPages }) => setPdfNumPages(numPages)}
+                                onRenderSuccess={captureAndSyncPdf}
                                 loading={
                                   <div className="text-white text-xs font-bold animate-pulse">
                                     جاري تحميل الملف...
                                   </div>
                                 }
-                              >
-                                <Page
-                                  pageNumber={pdfPageNumber}
-                                  scale={pdfScale}
-                                  renderTextLayer={false}
-                                  renderAnnotationLayer={false}
-                                  height={window.innerHeight * 0.6}
-                                  onRenderSuccess={captureAndSyncPdf}
-                                />
-                              </Document>
-                            </div>
-                          </>
+                              />
+                            </Suspense>
+                          </div>
                         )}
                         {whiteboardImage === "pdf_viewer" && !pdfFile && (
                           <div className="absolute inset-0 z-0 flex items-center justify-center bg-zinc-900 pointer-events-auto overflow-auto no-scrollbar">

@@ -197,43 +197,26 @@ function saveCheckedTimestamp(url: string) {
 }
 
 /**
- * Preloads all 8 school card images and official logos into browser memory and Cache API.
- * Ensures instant display without delay or blank states.
+ * Preloads the 8 school card cover & official logo images into browser cache on demand.
  */
 export function preloadSchoolAssets(): void {
   if (typeof window === 'undefined') return;
-
-  const schoolIds = ['school1', 'school2', 'school3', 'school4', 'school5', 'school6', 'school7', 'school8'];
-  
-  schoolIds.forEach((id) => {
-    const cardJpg = `${id}.jpg`;
-    const logoJpg = `${id}.jpg`;
-
-    [cardJpg, logoJpg].forEach((url) => {
-      // 1. In-memory DOM Image preloader
-      const img = new Image();
-      img.src = url;
-
-      // 2. CacheStorage API pre-fetch
-      getCachedMediaUrl(url).catch(() => {
-        // Silent fallback
-      });
-    });
-  });
-}
-
-// Auto-start preloading and purge legacy cache when module is initialized in browser
-if (typeof window !== 'undefined') {
-  setTimeout(() => {
-    const purgeKey = 'bayraq_cache_purged_v100_force';
-    if (!localStorage.getItem(purgeKey)) {
-      clearMediaCache().then(() => {
-        localStorage.setItem(purgeKey, 'true');
-        preloadSchoolAssets();
-      }).catch(() => preloadSchoolAssets());
-    } else {
-      preloadSchoolAssets();
+  try {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return;
+    const nav = navigator as any;
+    if (typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 4) return;
+    const conn = nav?.connection;
+    if (conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g') {
+      return;
     }
-  }, 50);
+  } catch {}
+
+  for (let i = 1; i <= 8; i++) {
+    [`/schools/cover${i}.jpg`, `/school-logos/logo${i}.jpg`].forEach((url) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = url;
+    });
+  }
 }
 

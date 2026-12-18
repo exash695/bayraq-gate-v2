@@ -1,33 +1,19 @@
 import { realtimeManager } from '../lib/realtimeManager';
 import { pushNotificationManager } from '../services/pushNotificationManager';
-import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import ReactMarkdown from "react-markdown";
+import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense } from "react";
 const debugLog = (...args: any[]) => { if (process.env.NODE_ENV === 'development') console.log(...args); };
 const debugError = (...args: any[]) => { if (process.env.NODE_ENV === 'development') console.error(...args); };
 const debugWarn = (...args: any[]) => { if (process.env.NODE_ENV === 'development') console.warn(...args); };
-import { Document, Page, pdfjs } from "react-pdf";
-import "react-pdf/dist/Page/AnnotationLayer.css";
-import "react-pdf/dist/Page/TextLayer.css";
-
-// Configure pdfjs worker to use local public static worker
-if (typeof window !== "undefined") {
-  pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
-}
 import { motion, AnimatePresence } from 'motion/react';
 import { useWebRTCStream } from '../hooks/useWebRTCStream';
 import { sounds } from "../lib/sounds";
-import { GlobalAnnouncementsBanner } from './GlobalAnnouncementsBanner';
-import { GlobalAnnouncementsPopup } from './GlobalAnnouncementsPopup';
 import { useRemoteConfig } from '../services/remoteConfig';
 import { SeasonalThemeBanner } from "./SeasonalThemeBanner";
-import { TeacherAIAssistant } from "./TeacherAIAssistant";
 import { copyToClipboard } from "../utils/clipboard";
 import { isGradeLocked, isPrivilegedCommunityRole } from "../utils/gradeLockMatcher";
 import { useSecuritySettings, securityService } from '../services/securityService';
-
-import { AIEnhancedRadar } from "./AIEnhancedRadar";
-import { AIQuestionAssistantModal } from "./AIQuestionAssistantModal";
-import { AIPaperExtractorModal } from "./AIPaperExtractorModal";
+import { lazyWithRetry } from "../utils/lazyWithRetry";
+import { ModularErrorBoundary } from "./shared/ModularErrorBoundary";
 import {
   collection,
   query,
@@ -157,34 +143,17 @@ import {
   Search,
   Filter,
 } from "lucide-react";
-import { SchoolContent } from "./SchoolContent";
 import { BroadcastTicker } from "./BroadcastTicker";
 import { extractGradeBase, extractSectionLetter, matchesBroadcastAudience, isSchoolMatch, isStrictSchoolMatch, isSingleGradeMatch, isGeneralTarget, normalizeArabicGrade } from "../utils/gradeMatcher";
 import { broadcastService } from "../services/broadcastService";
-import { StudentLounge } from "./StudentLounge";
 import { StudentSupportForm } from "./StudentSupportForm";
-import { StudentSchedule } from "./StudentSchedule";
 import { ScheduleAlerter } from "./ScheduleAlerter";
 import { MailQuestion, ShieldAlert, Database, Bot, ClipboardCheck, Play, Target, Terminal, Bug, Info, Unlock, Download, Minimize2, Scan, XCircle, MessageSquare } from "lucide-react";
-import { ConfirmDialog } from "./ConfirmDialog";
-import StrictContentViewer from "./StrictContentViewer";
-import { Station1Viewer } from "./Station1Viewer";
-import { SixthAcademyPro } from "./SixthAcademyPro";
-import { TransformerLogsViewer } from "./TransformerLogsViewer";
 import { BerqCharacter } from "./BerqCharacterManager";
 import { safeStorage, safeSessionStorage } from '../lib/storage';
-import { processPdfInForeground, parseLiteralTextToBlocks } from "../utils/pdfProcessor";
-import { SixtySecondChallenge } from "./SixtySecondChallenge";
-import { TeacherQuestionBank } from "./TeacherQuestionBank";
-import { TeacherAttendanceTab } from "./TeacherAttendanceTab";
-import DevDashboard from "./DevDashboard";
-import { AnnouncementsCenterTab } from "./SchoolPlatform/AnnouncementsCenterTab";
 import { AdminSectionErrorBoundary } from "./AdminSectionErrorBoundary";
 
-import { VerticalScrollPicker } from "./SchoolPlatform/VerticalScrollPicker";
-import { RevealBlock, RenderTextWithTags } from "./SchoolPlatform/RevealBlock";
-import { VideoComments } from "./SchoolPlatform/VideoComments";
-import { PostCommentsSection } from "./SchoolPlatform/PostCommentsSection";
+import { RenderTextWithTags } from "./SchoolPlatform/RevealBlock";
 import { pushSocialNotification } from "./SchoolPlatform/SocialNotifications";
 import {
   sanitizeForFirestore,
@@ -207,17 +176,34 @@ import { TeacherViewWrapper } from "./teacher/TeacherViewWrapper";
 
 import { SchoolPlatformContext } from "./SchoolPlatform/SchoolPlatformContext";
 import { StudentFeedTab } from "./SchoolPlatform/StudentFeedTab";
-import { StudentFilesTab } from "./SchoolPlatform/StudentFilesTab";
-import { StudentMaterialsTab } from "./SchoolPlatform/StudentMaterialsTab";
-import { StudentExcellenceTab } from "./SchoolPlatform/StudentExcellenceTab";
-import { StudentLiveWatchTab } from "./SchoolPlatform/StudentLiveWatchTab";
-import { TeacherControlLiveTab } from "./SchoolPlatform/TeacherControlLiveTab";
-import { TeacherControlContentTab } from "./SchoolPlatform/TeacherControlContentTab";
-import { TeacherControlFilesTab } from "./SchoolPlatform/TeacherControlFilesTab";
-import { TeacherControlGradesTab } from "./SchoolPlatform/TeacherControlGradesTab";
-import { TeacherControlAssessmentTab } from "./SchoolPlatform/TeacherControlAssessmentTab";
-import { TeacherControlAnnouncementsTab } from "./SchoolPlatform/TeacherControlAnnouncementsTab";
 import { PlatformOverlays } from "./SchoolPlatform/PlatformOverlays";
+
+const StudentFilesTab = lazyWithRetry(() => import("./SchoolPlatform/StudentFilesTab").then(m => ({ default: m.StudentFilesTab })), "StudentFilesTab");
+const StudentMaterialsTab = lazyWithRetry(() => import("./SchoolPlatform/StudentMaterialsTab").then(m => ({ default: m.StudentMaterialsTab })), "StudentMaterialsTab");
+const StudentExcellenceTab = lazyWithRetry(() => import("./SchoolPlatform/StudentExcellenceTab").then(m => ({ default: m.StudentExcellenceTab })), "StudentExcellenceTab");
+const StudentLiveWatchTab = lazyWithRetry(() => import("./SchoolPlatform/StudentLiveWatchTab").then(m => ({ default: m.StudentLiveWatchTab })), "StudentLiveWatchTab");
+const TeacherControlLiveTab = lazyWithRetry(() => import("./SchoolPlatform/TeacherControlLiveTab").then(m => ({ default: m.TeacherControlLiveTab })), "TeacherControlLiveTab");
+const TeacherControlContentTab = lazyWithRetry(() => import("./SchoolPlatform/TeacherControlContentTab").then(m => ({ default: m.TeacherControlContentTab })), "TeacherControlContentTab");
+const TeacherControlFilesTab = lazyWithRetry(() => import("./SchoolPlatform/TeacherControlFilesTab").then(m => ({ default: m.TeacherControlFilesTab })), "TeacherControlFilesTab");
+const TeacherControlGradesTab = lazyWithRetry(() => import("./SchoolPlatform/TeacherControlGradesTab").then(m => ({ default: m.TeacherControlGradesTab })), "TeacherControlGradesTab");
+const TeacherControlAssessmentTab = lazyWithRetry(() => import("./SchoolPlatform/TeacherControlAssessmentTab").then(m => ({ default: m.TeacherControlAssessmentTab })), "TeacherControlAssessmentTab");
+const TeacherControlAnnouncementsTab = lazyWithRetry(() => import("./SchoolPlatform/TeacherControlAnnouncementsTab").then(m => ({ default: m.TeacherControlAnnouncementsTab })), "TeacherControlAnnouncementsTab");
+const TeacherAttendanceTab = lazyWithRetry(() => import("./TeacherAttendanceTab").then(m => ({ default: m.TeacherAttendanceTab })), "TeacherAttendanceTab");
+const TeacherQuestionBank = lazyWithRetry(() => import("./TeacherQuestionBank").then(m => ({ default: m.TeacherQuestionBank })), "TeacherQuestionBank");
+const TeacherAIAssistant = lazyWithRetry(() => import("./TeacherAIAssistant").then(m => ({ default: m.TeacherAIAssistant })), "TeacherAIAssistant");
+const AnnouncementsCenterTab = lazyWithRetry(() => import("./SchoolPlatform/AnnouncementsCenterTab").then(m => ({ default: m.AnnouncementsCenterTab })), "AnnouncementsCenterTab");
+const StudentSchedule = lazyWithRetry(() => import("./StudentSchedule").then(m => ({ default: m.StudentSchedule })), "StudentSchedule");
+const DevDashboard = lazyWithRetry(() => import("./DevDashboard"), "DevDashboard");
+const SixthAcademyPro = lazyWithRetry(() => import("./SixthAcademyPro").then(m => ({ default: m.SixthAcademyPro })), "SixthAcademyPro");
+const StrictContentViewer = lazyWithRetry(() => import("./StrictContentViewer"), "StrictContentViewer");
+const AIEnhancedRadar = lazyWithRetry(() => import("./AIEnhancedRadar").then(m => ({ default: m.AIEnhancedRadar })), "AIEnhancedRadar");
+
+const TabChunkFallback: React.FC = () => (
+  <div className="flex-1 flex flex-col items-center justify-center p-10 text-center min-h-[260px]" dir="rtl">
+    <div className="w-8 h-8 rounded-full border-2 border-amber-500/20 border-t-amber-400 animate-spin mb-2" />
+    <span className="text-xs font-bold text-white/60">جاري فتح القسم...</span>
+  </div>
+);
 
 
 export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
@@ -265,9 +251,11 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
   });
 
   useEffect(() => {
-    if (!resolvedSchoolId) return;
-    const unsub = academicService.subscribeToSchoolSettings(resolvedSchoolId, (data) => {
+    const targetId = resolvedSchoolId || schoolId;
+    if (!targetId) return;
+    const unsub = academicService.subscribeToSchoolSettings(targetId, (data) => {
       if (data) {
+        setSchoolConfigs(data);
         setPlatformLocks({
           communityLockAll: data.communityLockAll || false,
           communityLockGrades: data.communityLockGrades || [],
@@ -279,7 +267,7 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
       }
     });
     return () => unsub();
-  }, [resolvedSchoolId]);
+  }, [resolvedSchoolId, schoolId]);
 
   const isPrivilegedPoster = useMemo(
     () => isPrivilegedCommunityRole(isTeacher, userProfile?.role),
@@ -640,7 +628,6 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
 
   useEffect(() => {
     let unsubDoc: (() => void) | null = null;
-    let unsubQuery: (() => void) | null = null;
 
     if (resolvedSchoolId) {
       unsubDoc = onSnapshot(doc(db, "schools", resolvedSchoolId), (snap) => {
@@ -651,24 +638,6 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
     }
 
     const targetName = schoolName || userProfile?.schoolName || "";
-    const q = query(collection(db, "schools"));
-    unsubQuery = onSnapshot(q, (snap) => {
-      let foundData: any = null;
-      snap.forEach((d) => {
-        const data = d.data();
-        if (
-          d.id === resolvedSchoolId ||
-          d.id === schoolId ||
-          data.id === resolvedSchoolId ||
-          (targetName && (data.name === targetName || data.name?.includes(targetName) || targetName.includes(data.name)))
-        ) {
-          foundData = data;
-        }
-      });
-      if (foundData) {
-        setSchoolConfigData(foundData);
-      }
-    }, (err) => console.warn("School config query listener:", err));
 
     // In-tab instant sync listener from DevDashboard toggle
     const handleSchoolConfigEvent = (e: any) => {
@@ -697,22 +666,8 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
       }
     });
 
-    // Also fetch initial disabled modules from backend API
-    if (resolvedSchoolId) {
-      fetch(`/api/schools/${resolvedSchoolId}`)
-        .then(res => res.ok ? res.json() : null)
-        .then(data => {
-          const sch = data?.school || data?.data || (Array.isArray(data) ? data[0] : null);
-          if (sch && Array.isArray(sch.disabledModules)) {
-            setSchoolConfigData(prev => ({ ...(prev || {}), disabledModules: sch.disabledModules }));
-          }
-        })
-        .catch(() => {});
-    }
-
     return () => {
       if (unsubDoc) unsubDoc();
-      if (unsubQuery) unsubQuery();
       window.removeEventListener("school_configs_updated", handleSchoolConfigEvent);
       if (typeof unsubRealtime === 'function') unsubRealtime();
     };
@@ -3608,27 +3563,28 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
     };
   }, [activeLiveQuiz]);
 
-  // Student general online status heartbeat
+  // Student general online status heartbeat (throttled & paused when tab is hidden)
   useEffect(() => {
     if (isTeacher || !resolvedSchoolId) return;
     const myUserId = getCurrentUserId();
     const docRef = doc(db, "schools", resolvedSchoolId, "online_users", myUserId);
     
     const updateOnlineStatus = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       const myName = userProfile?.studentName || userProfile?.name || userProfile?.fullName || "الفارس المتميز";
       setDoc(docRef, {
         name: myName,
         lastActive: Date.now(),
         grade: gradeName || userProfile?.grade || ""
-      }, { merge: true }).catch(console.error);
+      }, { merge: true }).catch(() => {});
     };
 
     updateOnlineStatus();
-    const interval = setInterval(updateOnlineStatus, 10000);
+    const interval = setInterval(updateOnlineStatus, 45000);
     return () => {
       clearInterval(interval);
     };
-  }, [isTeacher, resolvedSchoolId, userProfile, gradeName]);
+  }, [isTeacher, resolvedSchoolId, userProfile?.studentName, userProfile?.name, userProfile?.fullName, userProfile?.grade, gradeName]);
 
   // Student active watch second, and updates their attendance percentages dynamically
   useEffect(() => {
@@ -4015,16 +3971,7 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
     return () => unsub();
   }, [resolvedSchoolId]);
 
-  useEffect(() => {
-    if (!schoolId) return;
-    const unsub = academicService.subscribeToSchoolSettings(
-      schoolId,
-      (data) => {
-        setSchoolConfigs(data);
-      },
-    );
-    return () => unsub();
-  }, [schoolId]);
+  // schoolConfigs is synchronized in the primary subscribeToSchoolSettings effect above
 
   // Dynamic subscription to calculate unread announcements/broadcasts count for bottom tab badge
   useEffect(() => {
@@ -8814,42 +8761,41 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
       return false;
     return true;
   });
-  console.log("SchoolPlatform displayNotifications:", displayNotifications);
-
-
   return (
     <SchoolPlatformContext.Provider value={platformContextValue}>
       <div
         className="fixed inset-0 bg-[#050A18] flex flex-col z-[100] font-sans overflow-hidden"
         dir="rtl"
       >
-      {selectedAcademyPage && (
-        <SixthAcademyPro 
-          onBack={() => setSelectedAcademyPage(null)} 
-          pageData={selectedAcademyPage}
-          isTeacherEditMode={isTeacher || userProfile?.role === "admin"}
-        />
-      )}
-      {activeContentSession && (
-        <StrictContentViewer
-          title={activeContentSession.title}
-          unit={activeContentSession.unit}
-          onClose={() => setActiveContentSession(null)}
-        />
-      )}
-
-      {/* Comprehensive AI Radar Exam Overlay Modal */}
-      {activeRadarFile && (
-        <div className="fixed inset-0 z-[150] overflow-y-auto bg-[#030616]">
-          <AIEnhancedRadar
-            userProfile={userProfile || { name: "فارس السادس", studentCode: "S6-GEN-7351" }}
-            progress={progress || { unlockedUnits: [], badges: {} }}
-            setProgress={setProgress || (() => {})}
-            onBack={() => setActiveRadarFile(null)}
-            files={[activeRadarFile]}
+      <Suspense fallback={null}>
+        {selectedAcademyPage && (
+          <SixthAcademyPro 
+            onBack={() => setSelectedAcademyPage(null)} 
+            pageData={selectedAcademyPage}
+            isTeacherEditMode={isTeacher || userProfile?.role === "admin"}
           />
-        </div>
-      )}
+        )}
+        {activeContentSession && (
+          <StrictContentViewer
+            title={activeContentSession.title}
+            unit={activeContentSession.unit}
+            onClose={() => setActiveContentSession(null)}
+          />
+        )}
+
+        {/* Comprehensive AI Radar Exam Overlay Modal */}
+        {activeRadarFile && (
+          <div className="fixed inset-0 z-[150] overflow-y-auto bg-[#030616]">
+            <AIEnhancedRadar
+              userProfile={userProfile || { name: "فارس السادس", studentCode: "S6-GEN-7351" }}
+              progress={progress || { unlockedUnits: [], badges: {} }}
+              setProgress={setProgress || (() => {})}
+              onBack={() => setActiveRadarFile(null)}
+              files={[activeRadarFile]}
+            />
+          </div>
+        )}
+      </Suspense>
 
       {/* Download modal removed */}
 
@@ -8886,16 +8832,18 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
       {/* 🌟 REMOTE CONTROL: Seasonal Theme Visual Cloud Banner */}
       <SeasonalThemeBanner />
 
-      <ScheduleAlerter
-        grade={grade}
-        isTeacher={isTeacher}
-        teacherId={teacherData?.id}
-        userName={
-          isTeacher
-            ? teacherData?.name || "أستاذ"
-            : userProfile?.name || auth.currentUser?.displayName || "طالب"
-        }
-      />
+      <ModularErrorBoundary componentName="تنبيهات الحصص">
+        <ScheduleAlerter
+          grade={grade}
+          isTeacher={isTeacher}
+          teacherId={teacherData?.id}
+          userName={
+            isTeacher
+              ? teacherData?.name || "أستاذ"
+              : userProfile?.name || auth.currentUser?.displayName || "طالب"
+          }
+        />
+      </ModularErrorBoundary>
       {/* Absolute Back Button - Always accessible */}
       {!isPosting && (
         <button
@@ -8930,7 +8878,7 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
                 {/* Bairaq Video Companion on the LEFT side - Spans from edge to edge (height 100%) */}
                 <div className="absolute left-0 top-0 bottom-0 h-full w-32 sm:w-36 md:w-40 z-10 overflow-hidden rounded-bl-[30px] flex items-center justify-center">
                   {/* Decorative neon golden-phosphor circular glow frame in background */}
-                  <div className="absolute -left-4 -top-4 w-28 h-28 sm:w-32 sm:h-32 rounded-full border border-amber-400/30 bg-amber-400/5 shadow-[0_0_15px_rgba(255,214,0,0.15)] animate-pulse" />
+                  <div className="absolute -left-4 -top-4 w-28 h-28 sm:w-32 sm:h-32 rounded-full border border-amber-400/30 bg-amber-400/5 shadow-[0_0_15px_rgba(255,214,0,0.15)]" />
                   <BerqCharacter
                     pose="pose_waving_hand"
                     glowColor="gold"
@@ -9041,50 +8989,49 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
                 </div>
 
                 <div className="flex-1 overflow-hidden h-full">
-                  <BroadcastTicker
-                    schoolId={resolvedSchoolId}
-                    grade={
-                      isTeacher && selectedTeacherClass && selectedTeacherClass !== "ALL" && selectedTeacherClass !== "كافة الشُعب"
-                        ? (extractGradeBase(selectedTeacherClass) || selectedTeacherClass)
-                        : (gradeName || grade || "")
-                    }
-                    section={
-                      isTeacher
-                        ? (selectedTeacherClass && selectedTeacherClass !== "ALL" && selectedTeacherClass !== "كافة الشُعب"
-                            ? selectedTeacherClass
-                            : "ALL")
-                        : (resolvedStudentSection || userProfile?.section || (userProfile as any)?.studentSection || userProfile?.class || (userProfile?.grade && extractSectionLetter(userProfile.grade) ? userProfile.grade : "") || gradeName || grade || "")
-                    }
-                    isVisible={true}
-                    isTeacher={isTeacher && (!selectedTeacherClass || selectedTeacherClass === "ALL" || selectedTeacherClass === "كافة الشُعب")}
-                  />
+                  <ModularErrorBoundary componentName="شريط الإعلانات">
+                    <BroadcastTicker
+                      schoolId={resolvedSchoolId}
+                      grade={
+                        isTeacher && selectedTeacherClass && selectedTeacherClass !== "ALL" && selectedTeacherClass !== "كافة الشُعب"
+                          ? (extractGradeBase(selectedTeacherClass) || selectedTeacherClass)
+                          : (gradeName || grade || "")
+                      }
+                      section={
+                        isTeacher
+                          ? (selectedTeacherClass && selectedTeacherClass !== "ALL" && selectedTeacherClass !== "كافة الشُعب"
+                              ? selectedTeacherClass
+                              : "ALL")
+                          : (resolvedStudentSection || userProfile?.section || (userProfile as any)?.studentSection || userProfile?.class || (userProfile?.grade && extractSectionLetter(userProfile.grade) ? userProfile.grade : "") || gradeName || grade || "")
+                      }
+                      isVisible={true}
+                      isTeacher={isTeacher && (!selectedTeacherClass || selectedTeacherClass === "ALL" || selectedTeacherClass === "كافة الشُعب")}
+                    />
+                  </ModularErrorBoundary>
                 </div>
               </div>
             </motion.header>
           )}
         </AnimatePresence>
-        {/* Abstract Background Elements */}
-        <div className="absolute inset-0 pointer-events-none opacity-20">
-          <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-blue-500/20 rounded-full blur-[120px]" />
-          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-[#FFD600]/10 rounded-full blur-[120px]" />
-        </div>
 
         <motion.div
           key={activeTab}
-          initial={{ opacity: 0.6, y: 8 }}
+          initial={{ opacity: 0.85, y: 4 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.15, ease: "easeOut" }}
+          transition={{ duration: 0.12, ease: "easeOut" }}
           className="h-full w-full flex flex-col min-h-0 flex-1 relative"
         >
-          {isTeacher ? (
-            <TeacherViewWrapper title={activeTab}>
-              {renderTabContent()}
-            </TeacherViewWrapper>
-          ) : (
-            <StudentViewWrapper title={activeTab}>
-              {renderTabContent()}
-            </StudentViewWrapper>
-          )}
+          <Suspense fallback={<TabChunkFallback />}>
+            {isTeacher ? (
+              <TeacherViewWrapper title={activeTab}>
+                {renderTabContent()}
+              </TeacherViewWrapper>
+            ) : (
+              <StudentViewWrapper title={activeTab}>
+                {renderTabContent()}
+              </StudentViewWrapper>
+            )}
+          </Suspense>
         </motion.div>
 
         <StudentSupportForm

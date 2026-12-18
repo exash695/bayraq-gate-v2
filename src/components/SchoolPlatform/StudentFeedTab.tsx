@@ -1,100 +1,38 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
-import ReactMarkdown from "react-markdown";
-import { Document, Page, pdfjs } from "react-pdf";
-import "react-pdf/dist/Page/AnnotationLayer.css";
-import "react-pdf/dist/Page/TextLayer.css";
-import { motion, AnimatePresence } from 'motion/react';
-import { useWebRTCStream } from '../../hooks/useWebRTCStream';
-import { sounds } from "../../lib/sounds";
-import { GlobalAnnouncementsBanner } from '../GlobalAnnouncementsBanner';
-import { GlobalAnnouncementsPopup } from '../GlobalAnnouncementsPopup';
-import { useRemoteConfig } from '../../services/remoteConfig';
+import React from "react";
+import { motion } from 'motion/react';
 import { SeasonalThemeBanner } from "../SeasonalThemeBanner";
-import { TeacherAIAssistant } from "../TeacherAIAssistant";
 import { copyToClipboard } from "../../utils/clipboard";
 import { isGradeLocked, isPrivilegedCommunityRole } from "../../utils/gradeLockMatcher";
-import { AIEnhancedRadar } from "../AIEnhancedRadar";
-import { AIQuestionAssistantModal } from "../AIQuestionAssistantModal";
-import { AIPaperExtractorModal } from "../AIPaperExtractorModal";
 import {
   collection,
-  query,
-  onSnapshot,
   addDoc,
   serverTimestamp,
-  where,
-  orderBy,
-  getDocs,
-  getDoc,
   doc,
-  setDoc,
   increment,
   updateDoc,
-  deleteDoc,
-  arrayUnion,
-  ref,
-  uploadBytesResumable,
-  getDownloadURL,
   db,
-  auth,
-  storage,
 } from "../../lib/firebase";
-import { handleFirestoreError, OperationType } from "../../lib/firestoreUtils";
-import { academicService } from "../../services/academicService";
-import { compressImage } from "../../utils/imageCompressor";
 import {
-  computeExcellencePoints,
-  computeAcademicIdentity,
-  getLevelData,
-  OUTSTANDING_BADGES,
-  getSubjectsForGrade,
-} from "../../utils/studentUtils";
-import {
-  Rss, FolderOpen, Megaphone, GraduationCap, ArrowRight, Star, LayoutGrid, BookOpen,
-  Award, Trophy, Crown, Languages, Sigma, Zap, Laptop, Calculator, Globe, Palette,
-  Briefcase, Library, Dna, Earth, Atom, Variable, Book, FlaskConical, Microscope,
-  ScrollText, User, ShieldCheck, Users, Pin, Lock, Bell, Sparkles, Feather, Compass,
-  Landmark, LineChart, Plus, Activity, BookOpenText, AlertCircle, Shirt, Camera,
-  MonitorPlay, Layers, FileUp, FileText, CheckCircle, Video, Radio, Edit2, Trash2,
-  Coffee, RefreshCw, FlipHorizontal, Upload, Eye, Save, Heart, MessageCircle, Share2,
-  MoreHorizontal, Image as ImageIcon, School as SchoolIcon, Calendar, X, ChevronLeft,
-  ChevronRight, ChevronDown, ChevronUp, Mic, MicOff, VideoOff, ThumbsUp, Send, Clock,
-  HelpCircle, Hand as HandIcon, PenTool, Search, Filter, MailQuestion, ShieldAlert,
-  Database, Bot, ClipboardCheck, Play, Target, Terminal, Bug, Info, Unlock, Download,
-  Minimize2, Scan, XCircle, MessageSquare
+  GraduationCap,
+  User,
+  ShieldCheck,
+  Users,
+  Pin,
+  Lock,
+  Sparkles,
+  Radio,
+  Edit2,
+  Trash2,
+  Image as ImageIcon,
+  School as SchoolIcon,
+  X,
+  ThumbsUp,
+  MessageCircle,
+  Share2,
+  MoreHorizontal,
+  CheckCircle,
 } from "lucide-react";
-import { SchoolContent } from "../SchoolContent";
-import { BroadcastTicker } from "../BroadcastTicker";
-import { StudentLounge } from "../StudentLounge";
-import { StudentSupportForm } from "../StudentSupportForm";
-import { StudentSchedule } from "../StudentSchedule";
-import { ScheduleAlerter } from "../ScheduleAlerter";
-import { ConfirmDialog } from "../ConfirmDialog";
-import StrictContentViewer from "../StrictContentViewer";
-import { Station1Viewer } from "../Station1Viewer";
-import { SixthAcademyPro } from "../SixthAcademyPro";
-import { TransformerLogsViewer } from "../TransformerLogsViewer";
-import { BerqCharacter } from "../BerqCharacterManager";
-import { safeStorage, safeSessionStorage } from '../../lib/storage';
-import { processPdfInForeground, parseLiteralTextToBlocks } from "../../utils/pdfProcessor";
-import { SixtySecondChallenge } from "../SixtySecondChallenge";
-import { TeacherQuestionBank } from "../TeacherQuestionBank";
-import DevDashboard from "../DevDashboard";
-import { VerticalScrollPicker } from "./VerticalScrollPicker";
-import { RevealBlock, RenderTextWithTags } from "./RevealBlock";
-import { VideoComments } from "./VideoComments";
-import { PostCommentsSection } from "./PostCommentsSection";
-import { pushSocialNotification } from "./SocialNotifications";
-import {
-  sanitizeForFirestore,
-  stopStoryAudio,
-  playStoryAudio,
-  initStoryAudioContext,
-  getSimulatedFileContent,
-  generateQuestionsForDocument,
-  getSanitizedVideoUrl,
-} from "./utils";
-import type { Teacher, MaterialField, Post, SchoolPlatformProps, PlatformTab, HandRaiseRequest, LiveQuestion } from "./types";
+import { RenderTextWithTags } from "./RevealBlock";
 import { useSchoolPlatform } from "./SchoolPlatformContext";
 
 export const StudentFeedTab: React.FC = () => {
@@ -312,6 +250,8 @@ export const StudentFeedTab: React.FC = () => {
                                 <img
                                   src={user.userPhotoURL}
                                   alt=""
+                                  loading="lazy"
+                                  decoding="async"
                                   className="w-full h-full object-cover"
                                 />
                               ) : (
@@ -326,7 +266,7 @@ export const StudentFeedTab: React.FC = () => {
                                 : "text-white/90 font-black"
                             }`}
                           >
-                            {user.userName.split(" ")[0]}
+                            {((user.userName || "فارس").trim().split(" ")[0]) || "فارس"}
                           </span>
                         </button>
                       );
@@ -607,7 +547,9 @@ export const StudentFeedTab: React.FC = () => {
                           ) : post.userPhotoURL ? (
                             <img
                               src={post.userPhotoURL}
-                              alt={post.userName}
+                              alt={post.userName || "عضو"}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover"
                             />
                           ) : (
@@ -623,11 +565,11 @@ export const StudentFeedTab: React.FC = () => {
                         </div>
                         <div>
                           <h4 className="text-white font-black text-base tracking-tight flex items-center gap-2">
-                            {post.userName}
+                            {post.userName || "مستخدم بوابة بيرق"}
                             {post.isPinned && (
                               <Pin
                                 size={14}
-                                className="text-amber-400 animate-bounce"
+                                className="text-amber-400"
                               />
                             )}
                             {post.isLocked && (
@@ -903,7 +845,7 @@ export const StudentFeedTab: React.FC = () => {
                         </div>
                       ) : (
                         <p className="text-white/90 text-base md:text-lg leading-relaxed selection:bg-blue-500/30 font-medium whitespace-pre-wrap">
-                          <RenderTextWithTags text={post.content} />
+                          <RenderTextWithTags text={post.content || ""} />
                         </p>
                       )}
 
@@ -912,6 +854,8 @@ export const StudentFeedTab: React.FC = () => {
                           <img
                             src={post.mediaUrl}
                             alt="Post media"
+                            loading="lazy"
+                            decoding="async"
                             className="w-full object-contain max-h-[500px]"
                           />
                         </div>

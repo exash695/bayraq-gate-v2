@@ -54,11 +54,33 @@ class RealtimeManager {
       this.disconnect();
     });
 
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && customAuth.getToken()) {
+          if (!this.isConnected) {
+            this.connect();
+          } else {
+            this.dispatch({
+              type: 'event',
+              table: 'all',
+              collection: 'all',
+              action: 'RECONNECTED',
+              timestamp: Date.now()
+            });
+          }
+        }
+      });
+    }
+
     // Auto-connect if already logged in
     const token = customAuth.getToken();
     if (token) {
       this.connect();
     }
+  }
+
+  public isRealtimeActive(): boolean {
+    return this.isConnected && this.isAuthenticated;
   }
 
   public connect() {
@@ -166,6 +188,7 @@ class RealtimeManager {
   private startPing() {
     this.stopPing();
     this.pingInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (this.isConnected && this.ws?.readyState === WebSocket.OPEN) {
         this.send({ type: 'ping', timestamp: Date.now() });
       }
@@ -200,6 +223,7 @@ class RealtimeManager {
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (customAuth.getToken()) {
         this.connect();
       }
@@ -215,21 +239,23 @@ class RealtimeManager {
         return;
       }
 
-      // Trigger recovery update for active listeners
-      this.dispatch({
-        type: 'event',
-        table: 'all',
-        collection: 'all',
-        action: 'RECONNECTED',
-        timestamp: Date.now()
-      });
+      if (typeof document === 'undefined' || !document.hidden) {
+        // Trigger recovery update for active listeners only when visible
+        this.dispatch({
+          type: 'event',
+          table: 'all',
+          collection: 'all',
+          action: 'RECONNECTED',
+          timestamp: Date.now()
+        });
+      }
 
-      // Gradually increase fallback delay up to 30s
-      this.fallbackDelay = Math.min(this.fallbackDelay * 1.5, 30000);
+      // Gradually increase fallback delay up to 45s
+      this.fallbackDelay = Math.min(this.fallbackDelay * 1.5, 45000);
       this.fallbackInterval = setTimeout(runFallback, this.fallbackDelay);
     };
 
-    this.fallbackDelay = 3000;
+    this.fallbackDelay = 5000;
     this.fallbackInterval = setTimeout(runFallback, this.fallbackDelay);
   }
 

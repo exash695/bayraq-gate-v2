@@ -191,9 +191,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onOpenPrivacy }) => {
       />
       <div className="fixed inset-0 z-0 pointer-events-none bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-[#D4AF37]/15 via-transparent to-transparent opacity-80" />
       
-      {/* Dynamic Glow Orbs */}
-      <div className="fixed top-[-10%] right-[-10%] w-[40%] h-[40%] bg-[#D4AF37]/10 blur-[120px] rounded-full pointer-events-none" />
-      <div className="fixed bottom-[-10%] left-[-10%] w-[40%] h-[40%] bg-[#00E5FF]/5 blur-[120px] rounded-full pointer-events-none" />
+      {/* Dynamic Glow Orbs (zero-blur GPU-friendly radial gradients) */}
+      <div className="fixed inset-0 z-0 pointer-events-none bg-[radial-gradient(circle_at_90%_5%,rgba(212,175,55,0.12),transparent_42%),radial-gradient(circle_at_10%_95%,rgba(0,229,255,0.06),transparent_42%)]" />
 
       {/* Main Content Container */}
       <motion.div 

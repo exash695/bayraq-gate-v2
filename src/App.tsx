@@ -177,8 +177,8 @@ const ProfileSetup = lazyWithRetry(() => import("./components/ProfileSetup"), "P
 const DualArena = lazyWithRetry(() => import("./components/DualArena"), "DualArena");
 const BayraqGateway = lazyWithRetry(() => import("./components/BayraqGateway"), "BayraqGateway");
 const SixthAcademyPro = lazyWithRetry(() => import("./components/SixthAcademyPro"), "SixthAcademyPro");
-import SchoolSelection from "./components/SchoolSelection";
-import SchoolPlatform from "./components/SchoolPlatform";
+const SchoolSelection = lazyWithRetry(() => import("./components/SchoolSelection"), "SchoolSelection");
+const SchoolPlatform = lazyWithRetry(() => import("./components/SchoolPlatform"), "SchoolPlatform");
 const AIEnhancedRadar = lazyWithRetry(() => import("./components/AIEnhancedRadar"), "AIEnhancedRadar");
 const StudentLounge = lazyWithRetry(() => import("./components/StudentLounge"), "StudentLounge");
 const SchoolContent = lazyWithRetry(() => import("./components/SchoolContent"), "SchoolContent");
@@ -372,8 +372,20 @@ export default function App() {
 
   const [authReady, setAuthReady] = useState(true);
 
-  // Intro video controller (plays once on app initial launch/open)
-  const [showIntroVideo, setShowIntroVideo] = useState(true);
+  // Intro video controller (skip on same-session reopen, reduced motion, or slow/data-saver connections)
+  const [showIntroVideo, setShowIntroVideo] = useState(() => {
+    try {
+      if (safeSessionStorage.getItem("bayraq_intro_played") === "true") return false;
+      if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+        return false;
+      }
+      const conn = (navigator as any)?.connection || (navigator as any)?.mozConnection || (navigator as any)?.webkitConnection;
+      if (conn?.saveData || conn?.effectiveType === "2g" || conn?.effectiveType === "slow-2g") {
+        return false;
+      }
+    } catch {}
+    return true;
+  });
 
   const [hasSeenOnboarding, setHasSeenOnboarding] = useState(() => {
     try {
@@ -405,6 +417,9 @@ export default function App() {
   }, []);
 
   const handleSplashFinished = React.useCallback(() => {
+    try {
+      safeSessionStorage.setItem("bayraq_intro_played", "true");
+    } catch {}
     setShowIntroVideo(false);
   }, []);
 
@@ -946,6 +961,7 @@ export default function App() {
   useEffect(() => {
     let isMounted = true;
     const loadSchools = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const list = await schoolService.fetchSchools();
         if (isMounted) {
@@ -956,7 +972,7 @@ export default function App() {
       }
     };
     loadSchools();
-    const interval = setInterval(loadSchools, 30000);
+    const interval = setInterval(loadSchools, 120000);
     return () => {
       isMounted = false;
       clearInterval(interval);
@@ -1112,11 +1128,14 @@ export default function App() {
         "";
       const viewerLetter = extractSectionLetter(viewerSection);
       const usersRef = collection(db, "users");
-      const q = query(
-        usersRef,
+      const queryConstraints: any[] = [
         where("role", "==", "student"),
         where("grade", "==", userProfile?.grade),
-      );
+      ];
+      if (isRealSchoolId(targetSchool)) {
+        queryConstraints.unshift(where("schoolId", "==", targetSchool));
+      }
+      const q = query(usersRef, ...queryConstraints);
 
       const unsubscribe = onSnapshot(
         q,
@@ -2402,6 +2421,7 @@ export default function App() {
     if (!settings.studyReminder) return;
 
     const checkReminder = async () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       const now = new Date();
       const alarmTime = settings.studyReminder?.split(":").map(Number) || [
         0, 0,
@@ -2409,7 +2429,6 @@ export default function App() {
       const [alarmHours, alarmMinutes] = alarmTime;
       const currentHours = now.getHours();
       const currentMinutes = now.getMinutes();
-      const currentSeconds = now.getSeconds();
       const currentDay = now.getDay();
 
       // Reset hasFired if minute changed
@@ -2421,7 +2440,6 @@ export default function App() {
       if (
         currentHours === alarmHours &&
         currentMinutes === alarmMinutes &&
-        currentSeconds <= 5 &&
         !hasFired &&
         (settings.studyReminderDays || []).includes(currentDay)
       ) {
@@ -2467,7 +2485,7 @@ export default function App() {
       }
     };
 
-    alarmInterval.current = setInterval(checkReminder, 1000);
+    alarmInterval.current = setInterval(checkReminder, 15000);
     return () => {
       if (alarmInterval.current) clearInterval(alarmInterval.current);
     };
@@ -2640,29 +2658,7 @@ export default function App() {
 
 
 
-  // Watch for school suspension status in real-time
-  useEffect(() => {
-    if (!selectedSchoolId || portalType === 'developer') return;
-
-    const schoolRef = doc(db, "schools", selectedSchoolId);
-    const unsubscribe = onSnapshot(schoolRef, (docSnap) => {
-      if (docSnap.exists()) {
-        const data = docSnap.data();
-        const status = (data.status || '').trim().toLowerCase();
-        const isSuspended = status === 'suspended' || status === 'disabled' || status === 'inactive' || status === 'معطلة' || status === 'موقوفة';
-        
-        if (isSuspended) {
-          setSuspendedSchoolName(data.name || 'المدرسة');
-        } else {
-          setSuspendedSchoolName(null);
-        }
-      }
-    }, (err) => {
-      console.error("Error watching school status:", err);
-    });
-
-    return () => unsubscribe();
-  }, [selectedSchoolId, portalType]);
+  // School suspension status is synchronized by the primary school status listener above
 
   const renderContent = () => {
     const isAuthDevEmail = auth.currentUser?.email?.toLowerCase() === 'mntzralghanm527@gmail.com';
@@ -5022,18 +5018,24 @@ export default function App() {
   };
 
   if (showGate6Demo) {
-    return <Gate6Demo />;
+    return (
+      <Suspense fallback={<FastRouteFallback />}>
+        <Gate6Demo />
+      </Suspense>
+    );
   }
 
   if (showStoreKitPublic) {
     return (
       <ErrorBoundary>
-        <StoreSubmissionKit onBack={() => {
-          setShowStoreKitPublic(false);
-          if (window.history.replaceState) {
-            window.history.replaceState({}, document.title, "/");
-          }
-        }} />
+        <Suspense fallback={<FastRouteFallback />}>
+          <StoreSubmissionKit onBack={() => {
+            setShowStoreKitPublic(false);
+            if (window.history.replaceState) {
+              window.history.replaceState({}, document.title, "/");
+            }
+          }} />
+        </Suspense>
       </ErrorBoundary>
     );
   }
@@ -5041,12 +5043,14 @@ export default function App() {
   if (showDeleteAccountPublic) {
     return (
       <ErrorBoundary>
-        <AccountDeletionPage onBack={() => {
-          setShowDeleteAccountPublic(false);
-          if (window.history.replaceState) {
-            window.history.replaceState({}, document.title, "/");
-          }
-        }} />
+        <Suspense fallback={<FastRouteFallback />}>
+          <AccountDeletionPage onBack={() => {
+            setShowDeleteAccountPublic(false);
+            if (window.history.replaceState) {
+              window.history.replaceState({}, document.title, "/");
+            }
+          }} />
+        </Suspense>
       </ErrorBoundary>
     );
   }
@@ -5054,16 +5058,18 @@ export default function App() {
   if (showPrivacyPublic) {
     return (
       <ErrorBoundary>
-        <PrivacyPolicy onBack={() => {
-          setShowPrivacyPublic(false);
-          if (window.history.replaceState) {
-            const url = new URL(window.location.href);
-            url.searchParams.delete("privacy");
-            url.searchParams.delete("view");
-            url.searchParams.delete("policy");
-            window.history.replaceState({}, document.title, url.pathname + (url.search ? url.search : ''));
-          }
-        }} />
+        <Suspense fallback={<FastRouteFallback />}>
+          <PrivacyPolicy onBack={() => {
+            setShowPrivacyPublic(false);
+            if (window.history.replaceState) {
+              const url = new URL(window.location.href);
+              url.searchParams.delete("privacy");
+              url.searchParams.delete("view");
+              url.searchParams.delete("policy");
+              window.history.replaceState({}, document.title, url.pathname + (url.search ? url.search : ''));
+            }
+          }} />
+        </Suspense>
       </ErrorBoundary>
     );
   }
@@ -5210,27 +5216,20 @@ export default function App() {
                 className={`min-h-screen selection:bg-indigo-500/30 ${settings.eyeCare ? "eye-care-mode" : ""} ${settings.themeMode === "light" ? "light-mode" : ""} theme-${settings.themeColor} flex w-full`}
                 dir={settings.language === "ar" ? "rtl" : "ltr"}
                 style={{
-                  backgroundImage: "url(/gate_bg.png)",
-                  backgroundSize: "cover",
-                  backgroundPosition: "center",
-                  backgroundAttachment: "fixed",
-                  backgroundColor: "#02050F", // Navy Black
+                  backgroundColor: "#02050F",
                   fontSize: `${settings.fontSize}px`,
                   fontFamily:
                     FONT_FAMILIES[settings.fontFamily] || '"Cairo", sans-serif',
                 }}
               >
-                {/* Semi-transparent dark overlay - darker for better contrast */}
-                <div className="fixed inset-0 bg-[#02050F]/90 backdrop-blur-[2px] z-0 pointer-events-none" />
-
-                {/* Background Effects - Clean and subtle */}
-                <div className="fixed inset-0 pointer-events-none overflow-hidden z-0">
-                  <div className="absolute top-[10%] left-[20%] w-[30%] h-[30%] bg-indigo-500/5 rounded-full blur-[120px] animate-pulse" />
-                  <div className="absolute bottom-[20%] right-[10%] w-[35%] h-[35%] bg-blue-500/5 rounded-full blur-[120px] animate-pulse [animation-delay:4s]" />
-
-                  {/* Noise layer for texture */}
-                  <div className="absolute inset-0 opacity-[0.03] mix-blend-screen bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMDAiIGhlaWdodD0iMjAwIj48ZmlsdGVyIGlkPSJub2lzZSI+PGZlVHVyYnVsZW5jZSB0eXBlPSJmcmFjdGFsTm9pc2UiIGJhc2VGcmVxdWVuY3k9IjAuODUiIG51bU9jdGF2ZXM9IjMiIHN0aXRjaFRpbGVzPSJzdGl0Y2giLz48L2ZpbHRlcj48cmVjdCB3aWR0aD0iMTAwJSIgaGVpZ2h0PSIxMDAlIiBmaWx0ZXI9InVybCgibm9pc2UpIiBvcGFjaXR5PSIwLjE1Ii8+PC9zdmc+')]"></div>
-                </div>
+                {/* Lightweight hardware-accelerated ambient backdrop (avoids fixed attachment & SVG filter overdraw on Android) */}
+                <div
+                  className="fixed inset-0 z-0 pointer-events-none"
+                  style={{
+                    background:
+                      "radial-gradient(circle at 20% 15%, rgba(99, 102, 241, 0.08), transparent 45%), radial-gradient(circle at 85% 80%, rgba(59, 130, 246, 0.06), transparent 45%), #02050F",
+                  }}
+                />
 
                 {user && portalType !== "driver" && activeSection !== "gate-6" && activeSection !== "dev-dashboard" && !isChoosingSchool && (
                   <Sidebar

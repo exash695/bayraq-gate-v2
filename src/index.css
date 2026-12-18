@@ -108,7 +108,6 @@
 
 html {
   touch-action: pan-y pinch-zoom;
-  -webkit-overflow-scrolling: touch;
 }
 
 body {
@@ -121,9 +120,9 @@ body {
   box-sizing: border-box;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  -webkit-overflow-scrolling: touch;
   touch-action: pan-y pinch-zoom;
   overflow-x: hidden;
+  overflow-x: clip;
 }
 
 @media (min-width: 1024px) {
@@ -532,10 +531,50 @@ body {
   contain-intrinsic-size: auto 240px;
 }
 
+.content-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+
 .smooth-render-panel {
   transform: translateZ(0);
   backface-visibility: hidden;
   perspective: 1000px;
+}
+
+/* Clamp extreme offscreen GPU blur layers across desktop, iPad, iPhone, and Android */
+[class*="blur-[100px]"],
+[class*="blur-[120px]"],
+[class*="blur-[130px]"],
+[class*="blur-[140px]"] {
+  filter: blur(48px) !important;
+}
+
+/* Reduce GPU overdraw on iPhone, iPad, Android phones/tablets & coarse-pointer screens while preserving glass look */
+@media (max-width: 1279px), (pointer: coarse) {
+  .glass-panel,
+  .glass-card,
+  .neon-card-interactive {
+    -webkit-backdrop-filter: blur(6px) !important;
+    backdrop-filter: blur(6px) !important;
+    contain: layout style;
+  }
+
+  [class*="blur-[80px]"],
+  [class*="blur-[100px]"],
+  [class*="blur-[120px]"],
+  [class*="blur-[130px]"],
+  [class*="blur-[140px]"] {
+    filter: blur(28px) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-marquee,
+  .neon-highlight-pulse,
+  .gold-glow-ring {
+    animation: none !important;
+  }
 }
 
 /* Leaflet Customizations */

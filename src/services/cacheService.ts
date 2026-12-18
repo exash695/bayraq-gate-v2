@@ -77,9 +77,11 @@ class CacheService {
    */
   public get<T>(key: string): T | null {
     const now = Date.now();
+    const shouldCheckDummy = key.includes('extract') || key.includes('pdf');
 
     const isDummyData = (val: any) => {
       if (!val) return true;
+      if (!shouldCheckDummy) return false;
       const str = typeof val === 'string' ? val : JSON.stringify(val);
       return (
         str.includes("محتوى الصفحة رقم") ||
@@ -125,14 +127,16 @@ class CacheService {
    */
   public set<T>(key: string, data: T, ttlMs: number = this.DEFAULT_TTL, persist: boolean = true): void {
     if (!data) return;
-    const str = typeof data === 'string' ? data : JSON.stringify(data);
-    if (
-      str.includes("محتوى الصفحة رقم") ||
-      str.includes("تم استخراج محتوى الصفحة بنجاح وجاري إعداده") ||
-      str.includes("تم الاستخراج المحلي المباشر")
-    ) {
-      console.log("[CacheService] Refusing to cache dummy/fallback data.");
-      return;
+    if (key.includes('extract') || key.includes('pdf')) {
+      const str = typeof data === 'string' ? data : JSON.stringify(data);
+      if (
+        str.includes("محتوى الصفحة رقم") ||
+        str.includes("تم استخراج محتوى الصفحة بنجاح وجاري إعداده") ||
+        str.includes("تم الاستخراج المحلي المباشر")
+      ) {
+        console.log("[CacheService] Refusing to cache dummy/fallback data.");
+        return;
+      }
     }
 
     const entry: CacheEntry<T> = {

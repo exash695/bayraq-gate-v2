@@ -42,13 +42,27 @@ export interface SchoolRecord {
   [key: string]: any;
 }
 
+let inflightSchoolsFetch: Promise<SchoolRecord[]> | null = null;
+let cachedSchoolsResult: { data: SchoolRecord[]; ts: number } | null = null;
+const SCHOOLS_CACHE_TTL_MS = 8000;
+
 export const schoolService = {
   /**
-   * جلب جميع المدارس والميادين من قاعدة بيانات PostgreSQL والفايرستور لضمان ظهور كافة الميادين
+   * جلب جميع المدارس والميادين من قاعدة بيانات PostgreSQL مع توحيد الطلبات المتزامنة
    */
-  fetchSchools: async (): Promise<SchoolRecord[]> => {
+  fetchSchools: async (force: boolean = false): Promise<SchoolRecord[]> => {
+    const now = Date.now();
+    if (!force && cachedSchoolsResult && now - cachedSchoolsResult.ts < SCHOOLS_CACHE_TTL_MS) {
+      return cachedSchoolsResult.data;
+    }
+    if (inflightSchoolsFetch) {
+      return inflightSchoolsFetch;
+    }
+
+    inflightSchoolsFetch = (async () => {
     try {
       let rawSchools: any[] = [];
+      let apiSucceeded = false;
       try {
         const response = await fetch(resolveApiUrl('/api/schools'), {
           headers: { 'Cache-Control': 'no-cache' }
@@ -56,20 +70,23 @@ export const schoolService = {
         if (response.ok) {
           const data = await response.json();
           rawSchools = data.schools || data.data || [];
+          apiSucceeded = true;
         }
       } catch (apiErr) {
         console.warn('[SchoolService] API fetch failed, falling back to database/cache:', apiErr);
       }
 
-      // Also get any schools saved in Firestore
+      // Only fall back to Firestore adapter if primary API call failed (prevents double /api/schools request)
       const firestoreMap: Record<string, any> = {};
-      try {
-        const snap = await getDocs(collection(db, 'schools'));
-        snap.forEach(docSnap => {
-          firestoreMap[docSnap.id] = { id: docSnap.id, ...docSnap.data() };
-        });
-      } catch (fsErr) {
-        console.warn('[SchoolService] Firestore read notice:', fsErr);
+      if (!apiSucceeded) {
+        try {
+          const snap = await getDocs(collection(db, 'schools'));
+          snap.forEach(docSnap => {
+            firestoreMap[docSnap.id] = { id: docSnap.id, ...docSnap.data() };
+          });
+        } catch (fsErr) {
+          console.warn('[SchoolService] Firestore read notice:', fsErr);
+        }
       }
 
       // Combine PG schools, Firestore schools, and defaults
@@ -164,7 +181,7 @@ export const schoolService = {
         (item.name !== 'مدرسة جديدة' || item.id === 'general')
       );
 
-      return allMerged.map((item: any) => {
+      const mappedSchools = allMerged.map((item: any) => {
         const loc = item.governorate || item.city || item.location || 'الديوانية - غماس';
         const savedLocalLogo = typeof localStorage !== 'undefined' ? localStorage.getItem(`school_logo_${item.id}`) : null;
         const savedLocalCover = typeof localStorage !== 'undefined' ? localStorage.getItem(`school_cover_${item.id}`) : null;
@@ -204,6 +221,8 @@ export const schoolService = {
             : (Array.isArray(item.disabled_modules) ? item.disabled_modules : []),
         };
       });
+      cachedSchoolsResult = { data: mappedSchools, ts: Date.now() };
+      return mappedSchools;
     } catch (error) {
       console.warn('[SchoolService] Falling back to default institutions:', error);
       return SCHOOLS_DATA.map((sys) => ({
@@ -223,6 +242,11 @@ export const schoolService = {
         plan: 'standard',
       }));
     }
+    })().finally(() => {
+      inflightSchoolsFetch = null;
+    });
+
+    return inflightSchoolsFetch;
   },
 
   /**
@@ -263,6 +287,7 @@ export const schoolService = {
    */
   createSchool: async (schoolData: Partial<SchoolRecord>): Promise<boolean> => {
     try {
+      cachedSchoolsResult = null;
       const token = typeof localStorage !== 'undefined' ? localStorage.getItem('bairaq_jwt_token') : null;
       const response = await fetch('/api/schools', {
         method: 'POST',
@@ -284,6 +309,7 @@ export const schoolService = {
    * تحديث بيانات مدرسة (وتزامنها عبر قاعدة البيانات والفايرستور)
    */
   updateSchool: async (id: string, updates: Partial<SchoolRecord>): Promise<boolean> => {
+    cachedSchoolsResult = null;
     let success = false;
     try {
       const token = typeof localStorage !== 'undefined' ? localStorage.getItem('bairaq_jwt_token') : null;
@@ -327,6 +353,7 @@ export const schoolService = {
    */
   deleteSchool: async (id: string): Promise<boolean> => {
     try {
+      cachedSchoolsResult = null;
       const token = typeof localStorage !== 'undefined' ? localStorage.getItem('bairaq_jwt_token') : null;
       const response = await fetch(`/api/schools/${id}`, {
         method: 'DELETE',

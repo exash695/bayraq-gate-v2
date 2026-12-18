@@ -38,19 +38,6 @@ if (typeof window !== 'undefined') {
 // Initialize global error monitoring
 errorMonitoringService.init();
 
-// Lazily load PDF worker in background so it doesn't block initial hydration
-if (typeof window !== 'undefined') {
-  if ('requestIdleCallback' in window) {
-    (window as any).requestIdleCallback(() => {
-      import('./lib/pdfWorker').catch(() => {});
-    });
-  } else {
-    setTimeout(() => {
-      import('./lib/pdfWorker').catch(() => {});
-    }, 1500);
-  }
-}
-
 // Global polyfills for date/timestamp compatibility across Firebase and PostgreSQL APIs
 if (typeof (String.prototype as any).toMillis !== 'function') {
   Object.defineProperty(String.prototype, 'toMillis', {

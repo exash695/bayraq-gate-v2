@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Sparkles, X, Maximize2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { realtimeManager } from '../lib/realtimeManager';
+import { broadcastService } from '../services/broadcastService';
 
 interface GlobalAnnouncementsBannerProps {
   dashboardType: 'admin' | 'student' | 'teacher' | 'parent' | 'driver';
@@ -24,12 +25,11 @@ export const GlobalAnnouncementsBanner: React.FC<GlobalAnnouncementsBannerProps>
   useEffect(() => {
     let isCancelled = false;
 
-    const fetchAnnouncements = async () => {
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const fetchAnnouncements = async (force: boolean = false) => {
       try {
-        const res = await fetch('/api/firestore-docs/broadcasts');
-        if (!res.ok) return;
-        const json = await res.json();
-        const items = Array.isArray(json.items) ? json.items : (Array.isArray(json.data) ? json.data : []);
+        const items = await broadcastService.getRawFirestoreBroadcasts(force);
 
         const now = Date.now();
         const list = items
@@ -91,20 +91,31 @@ export const GlobalAnnouncementsBanner: React.FC<GlobalAnnouncementsBannerProps>
       }
     };
 
-    fetchAnnouncements();
+    fetchAnnouncements(false);
 
     const unsubRealtime = realtimeManager.subscribe('broadcasts', () => {
-      fetchAnnouncements();
+      fetchAnnouncements(true);
     });
 
-    const handleLocalEvent = () => fetchAnnouncements();
+    const handleLocalEvent = () => fetchAnnouncements(true);
     window.addEventListener('app_broadcast_event', handleLocalEvent);
 
-    const interval = setInterval(fetchAnnouncements, 8000);
+    const scheduleNextPoll = () => {
+      if (isCancelled) return;
+      const delay = realtimeManager.isRealtimeActive() ? 45000 : 20000;
+      pollTimer = setTimeout(async () => {
+        if (isCancelled) return;
+        if (typeof document === 'undefined' || !document.hidden) {
+          await fetchAnnouncements(false);
+        }
+        scheduleNextPoll();
+      }, delay);
+    };
+    scheduleNextPoll();
 
     return () => {
       isCancelled = true;
-      clearInterval(interval);
+      if (pollTimer) clearTimeout(pollTimer);
       window.removeEventListener('app_broadcast_event', handleLocalEvent);
       unsubRealtime();
     };

@@ -1,81 +1,61 @@
 import { isItemPublished } from '../../utils/scheduleUtils';
-import * as FirebaseMock from "@/src/lib/firebase.ts"; const { db, auth, storage, collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, orderBy, limit, serverTimestamp, getDocs, getDoc, getDocFromServer, getDocFromCache, increment, arrayUnion, arrayRemove, writeBatch, runTransaction, purgeFirestore, getStorage, ref, uploadBytesResumable, getDownloadURL, deleteObject } = FirebaseMock;
-import React, { useState, useEffect, useRef, useMemo } from "react";
-import ReactMarkdown from "react-markdown";
-import { Document, Page, pdfjs } from "react-pdf";
-import "react-pdf/dist/Page/AnnotationLayer.css";
-import "react-pdf/dist/Page/TextLayer.css";
+import React, { useState, useEffect, useMemo } from "react";
 import { motion, AnimatePresence } from 'motion/react';
-import { useWebRTCStream } from '../../hooks/useWebRTCStream';
 import { sounds } from "../../lib/sounds";
-import { GlobalAnnouncementsBanner } from '../GlobalAnnouncementsBanner';
 import { GlobalAnnouncementsPopup } from '../GlobalAnnouncementsPopup';
-import { useRemoteConfig } from '../../services/remoteConfig';
-import { SeasonalThemeBanner } from "../SeasonalThemeBanner";
-import { TeacherAIAssistant } from "../TeacherAIAssistant";
-import { copyToClipboard } from "../../utils/clipboard";
-import { AIEnhancedRadar } from "../AIEnhancedRadar";
-import { AIQuestionAssistantModal } from "../AIQuestionAssistantModal";
-import { AIPaperExtractorModal } from "../AIPaperExtractorModal";
-import { handleFirestoreError, OperationType } from "../../lib/firestoreUtils";
-import { academicService } from "../../services/academicService";
-import { compressImage } from "../../utils/imageCompressor";
 import {
-  computeExcellencePoints,
-  computeAcademicIdentity,
-  getLevelData,
-  OUTSTANDING_BADGES,
-  getSubjectsForGrade,
-  normalizeArabicText,
-} from "../../utils/studentUtils";
+  collection,
+  doc,
+  setDoc,
+  updateDoc,
+  onSnapshot,
+  query,
+  where,
+  db,
+} from "../../lib/firebase";
+import { getSubjectsForGrade, normalizeArabicText } from "../../utils/studentUtils";
 import {
-  Rss, FolderOpen, Megaphone, GraduationCap, ArrowRight, Star, LayoutGrid, BookOpen,
-  Award, Trophy, Crown, Languages, Sigma, Zap, Laptop, Calculator, Globe, Palette,
-  Briefcase, Library, Dna, Earth, Atom, Variable, Book, FlaskConical, Microscope,
-  ScrollText, User, ShieldCheck, Users, Pin, Lock, Bell, Sparkles, Feather, Compass,
-  Landmark, LineChart, Plus, Activity, BookOpenText, AlertCircle, Shirt, Camera,
-  MonitorPlay, Layers, FileUp, FileText, CheckCircle, Video, Radio, Edit2, Trash2,
-  Coffee, RefreshCw, FlipHorizontal, Upload, Eye, Save, Heart, MessageCircle, Share2,
-  MoreHorizontal, Image as ImageIcon, School as SchoolIcon, Calendar, X, ChevronLeft,
-  ChevronRight, ChevronDown, ChevronUp, Mic, MicOff, VideoOff, ThumbsUp, Send, Clock,
-  HelpCircle, Hand as HandIcon, PenTool, Search, Filter, MailQuestion, ShieldAlert,
-  Database, Bot, ClipboardCheck, Play, Target, Terminal, Bug, Info, Unlock, Download,
-  Minimize2, Scan, XCircle, MessageSquare, Copy, Check, ExternalLink
+  FolderOpen,
+  Star,
+  BookOpen,
+  Award,
+  Trophy,
+  Languages,
+  Zap,
+  Calculator,
+  Globe,
+  Palette,
+  Atom,
+  FlaskConical,
+  User,
+  ShieldCheck,
+  Users,
+  Pin,
+  Lock,
+  Sparkles,
+  Plus,
+  Layers,
+  FileText,
+  CheckCircle,
+  Video,
+  Clock,
+  Search,
+  Bot,
+  Play,
+  Download,
+  Copy,
+  Check,
+  ExternalLink,
+  ChevronLeft,
+  ChevronRight,
+  X,
+  Eye,
+  MonitorPlay,
+  ArrowRight,
 } from "lucide-react";
-import { SchoolContent } from "../SchoolContent";
-import { BroadcastTicker } from "../BroadcastTicker";
-import { StudentLounge } from "../StudentLounge";
-import { StudentSupportForm } from "../StudentSupportForm";
-import { StudentSchedule } from "../StudentSchedule";
-import { ScheduleAlerter } from "../ScheduleAlerter";
-import { ConfirmDialog } from "../ConfirmDialog";
-import StrictContentViewer from "../StrictContentViewer";
-import { Station1Viewer } from "../Station1Viewer";
-import { SixthAcademyPro } from "../SixthAcademyPro";
-import { TransformerLogsViewer } from "../TransformerLogsViewer";
 import { BerqCharacter } from "../BerqCharacterManager";
-import { safeStorage, safeSessionStorage } from '../../lib/storage';
-import { processPdfInForeground, parseLiteralTextToBlocks } from "../../utils/pdfProcessor";
-import { SixtySecondChallenge } from "../SixtySecondChallenge";
-import { TeacherQuestionBank } from "../TeacherQuestionBank";
-import DevDashboard from "../DevDashboard";
-import { VerticalScrollPicker } from "./VerticalScrollPicker";
-import { RevealBlock, RenderTextWithTags } from "./RevealBlock";
-import { VideoComments } from "./VideoComments";
-import { PostCommentsSection } from "./PostCommentsSection";
-import { pushSocialNotification } from "./SocialNotifications";
-import {
-  sanitizeForFirestore,
-  stopStoryAudio,
-  playStoryAudio,
-  initStoryAudioContext,
-  getSimulatedFileContent,
-  generateQuestionsForDocument,
-  getSanitizedVideoUrl,
-  formatLectureDescription,
-  downloadDocumentFile,
-} from "./utils";
-import type { Teacher, MaterialField, Post, SchoolPlatformProps, PlatformTab, HandRaiseRequest, LiveQuestion } from "./types";
+import { safeStorage } from '../../lib/storage';
+import { formatLectureDescription, downloadDocumentFile } from "./utils";
 import { useSchoolPlatform } from "./SchoolPlatformContext";
 
 export const StudentFilesTab: React.FC<{ disabledModules?: string[], rolePrefix?: string }> = ({ 

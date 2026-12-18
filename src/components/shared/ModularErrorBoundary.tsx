@@ -3,6 +3,7 @@ import { RefreshCw, ShieldAlert } from "lucide-react";
 
 interface Props {
   children?: ReactNode;
+  componentName?: string;
   fallbackTitle?: string;
   fallbackSubtitle?: string;
   onReset?: () => void;

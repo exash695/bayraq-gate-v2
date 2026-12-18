@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['favicon.ico', 'logo.png', 'app-icon-1024.png'],
+        includeAssets: ['favicon.ico', 'logo.png'],
         manifest: {
           id: '/',
           name: 'بوابة بيرق - Bayraq Gate',
@@ -45,10 +45,21 @@ export default defineConfig(({ mode }) => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
+          globIgnores: [
+            '**/*.zip',
+            '**/*.mp4',
+            '**/pdf.worker.mjs',
+            '**/app-icon-*.png',
+            '**/store-icon-*.png',
+            '**/feature-graphic-*.png',
+            '**/assets/aistudio/**',
+            '**/mascot/*.png',
+          ],
           importScripts: ['/push-worker.js'],
           navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -139,6 +150,8 @@ export default defineConfig(({ mode }) => {
             'vendor-icons': ['lucide-react'],
             'vendor-charts': ['recharts'],
             'vendor-sql-adapter': ['firebase/app', 'firebase/auth', 'firebase/firestore'],
+            'vendor-pdf-viewer': ['react-pdf', 'pdfjs-dist'],
+            'vendor-markdown': ['react-markdown'],
             'vendor-pdf-xlsx': ['jspdf', 'jspdf-autotable', 'xlsx'],
             'vendor-canvas': ['html2canvas', 'html-to-image'],
           },

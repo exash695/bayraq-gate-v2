@@ -76,13 +76,20 @@ export const BroadcastTicker: React.FC<BroadcastTickerProps> = ({ schoolId, grad
     return null;
   }
 
+  const getBroadcastMessage = (b: any): string => {
+    if (!b) return '';
+    const msg = b.message ?? b.rawText ?? b.text ?? b.title ?? '';
+    if (typeof msg === 'string') return msg;
+    try { return String(msg); } catch { return ''; }
+  };
+
   const broadcastsList = [
     ...(remoteConfig.tickerText ? [{ id: 'cloud_remote_ticker', message: `📢 [إعلان سحابي عاجل]: ${remoteConfig.tickerText}` }] : []),
-    ...broadcasts
-  ];
+    ...(Array.isArray(broadcasts) ? broadcasts : [])
+  ].filter(Boolean);
 
   // Calculate length based on content to adapt the animation speed
-  const tickerTextLength = broadcastsList.reduce((acc, b) => acc + b.message.length, 0);
+  const tickerTextLength = broadcastsList.reduce((acc, b) => acc + getBroadcastMessage(b).length, 0);
   const baseSpeedSeconds = remoteConfig.tickerSpeed === 'fast' ? 10 : remoteConfig.tickerSpeed === 'slow' ? 35 : 20;
   const dynamicDuration = Math.max(tickerTextLength * 0.15 + 4, baseSpeedSeconds);
 
@@ -105,6 +112,7 @@ export const BroadcastTicker: React.FC<BroadcastTickerProps> = ({ schoolId, grad
           animation: ticker-scroll-seamless var(--ticker-speed, 20s) linear infinite;
           width: max-content;
           pointer-events: none;
+          will-change: transform;
         }
       `}</style>
 
@@ -134,25 +142,28 @@ export const BroadcastTicker: React.FC<BroadcastTickerProps> = ({ schoolId, grad
             {/* First copy */}
             <div className="flex items-center gap-12 px-6 shrink-0 min-w-full justify-around">
               <div className="flex items-center gap-12 shrink-0">
-                {broadcastsList.map((b, idx) => (
-                  <div key={`${b.id}-1`} className="flex items-center gap-3 shrink-0" dir="rtl">
-                    {idx > 0 && (
-                      <span className="text-red-700 font-extrabold text-sm mx-2 animate-pulse shrink-0">
-                        ✦
-                      </span>
-                    )}
-                    <Megaphone className="w-3.5 h-3.5 inline-block shrink-0 animate-bounce text-red-700" />
-                    <span className="whitespace-nowrap shrink-0">{b.message}</span>
-                    {((b as any).imageUrl || (b as any).image_url) && (
-                      <span className="text-[10px] font-black bg-black/15 text-black px-1.5 py-0.5 rounded-md shrink-0">
-                        🖼️ صورة مرفقة
-                      </span>
-                    )}
-                  </div>
-                ))}
+                {broadcastsList.map((b, idx) => {
+                  const safeMsg = getBroadcastMessage(b);
+                  return (
+                    <div key={`${b?.id || idx}-1`} className="flex items-center gap-3 shrink-0" dir="rtl">
+                      {idx > 0 && (
+                        <span className="text-red-700 font-extrabold text-sm mx-2 shrink-0">
+                          ✦
+                        </span>
+                      )}
+                      <Megaphone className="w-3.5 h-3.5 inline-block shrink-0 text-red-700" />
+                      <span className="whitespace-nowrap shrink-0">{safeMsg || 'إعلان مدرسي'}</span>
+                      {((b as any).imageUrl || (b as any).image_url) && (
+                        <span className="text-[10px] font-black bg-black/15 text-black px-1.5 py-0.5 rounded-md shrink-0">
+                          🖼️ صورة مرفقة
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
               {/* Separator between copy 1 and copy 2 */}
-              <span className="text-red-700 font-extrabold text-sm mx-4 animate-pulse shrink-0">
+              <span className="text-red-700 font-extrabold text-sm mx-4 shrink-0">
                 ✦
               </span>
             </div>
@@ -160,25 +171,28 @@ export const BroadcastTicker: React.FC<BroadcastTickerProps> = ({ schoolId, grad
             {/* Second copy for seamless transition */}
             <div className="flex items-center gap-12 px-6 shrink-0 min-w-full justify-around">
               <div className="flex items-center gap-12 shrink-0">
-                {broadcastsList.map((b, idx) => (
-                  <div key={`${b.id}-2`} className="flex items-center gap-3 shrink-0" dir="rtl">
-                    {idx > 0 && (
-                      <span className="text-red-700 font-extrabold text-sm mx-2 animate-pulse shrink-0">
-                        ✦
-                      </span>
-                    )}
-                    <Megaphone className="w-3.5 h-3.5 inline-block shrink-0 animate-bounce text-red-700" />
-                    <span className="whitespace-nowrap shrink-0">{b.message}</span>
-                    {((b as any).imageUrl || (b as any).image_url) && (
-                      <span className="text-[10px] font-black bg-black/15 text-black px-1.5 py-0.5 rounded-md shrink-0">
-                        🖼️ صورة مرفقة
-                      </span>
-                    )}
-                  </div>
-                ))}
+                {broadcastsList.map((b, idx) => {
+                  const safeMsg = getBroadcastMessage(b);
+                  return (
+                    <div key={`${b?.id || idx}-2`} className="flex items-center gap-3 shrink-0" dir="rtl">
+                      {idx > 0 && (
+                        <span className="text-red-700 font-extrabold text-sm mx-2 shrink-0">
+                          ✦
+                        </span>
+                      )}
+                      <Megaphone className="w-3.5 h-3.5 inline-block shrink-0 text-red-700" />
+                      <span className="whitespace-nowrap shrink-0">{safeMsg || 'إعلان مدرسي'}</span>
+                      {((b as any).imageUrl || (b as any).image_url) && (
+                        <span className="text-[10px] font-black bg-black/15 text-black px-1.5 py-0.5 rounded-md shrink-0">
+                          🖼️ صورة مرفقة
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
               {/* Separator to balance the loop */}
-              <span className="text-red-700 font-extrabold text-sm mx-4 animate-pulse shrink-0">
+              <span className="text-red-700 font-extrabold text-sm mx-4 shrink-0">
                 ✦
               </span>
             </div>

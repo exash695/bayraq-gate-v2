@@ -1,110 +1,80 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, Suspense } from "react";
 import ReactMarkdown from "react-markdown";
-import { Document, Page, pdfjs } from "react-pdf";
-import "react-pdf/dist/Page/AnnotationLayer.css";
-import "react-pdf/dist/Page/TextLayer.css";
-
-if (typeof window !== "undefined") {
-  try {
-    pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-  } catch (e) {
-    console.warn("Could not set pdfjs workerSrc:", e);
-  }
-}
 import { motion, AnimatePresence } from 'motion/react';
-import { useWebRTCStream } from '../../hooks/useWebRTCStream';
 import { sounds } from "../../lib/sounds";
-import { GlobalAnnouncementsBanner } from '../GlobalAnnouncementsBanner';
-import { GlobalAnnouncementsPopup } from '../GlobalAnnouncementsPopup';
-import { useRemoteConfig } from '../../services/remoteConfig';
-import { SeasonalThemeBanner } from "../SeasonalThemeBanner";
-import { TeacherAIAssistant } from "../TeacherAIAssistant";
-import { copyToClipboard } from "../../utils/clipboard";
-import { AIEnhancedRadar } from "../AIEnhancedRadar";
-import { AIQuestionAssistantModal } from "../AIQuestionAssistantModal";
-import { AIPaperExtractorModal } from "../AIPaperExtractorModal";
 import {
   collection,
-  query,
-  onSnapshot,
   addDoc,
   serverTimestamp,
-  where,
-  orderBy,
   getDocs,
-  getDoc,
   doc,
   setDoc,
   increment,
   updateDoc,
-  deleteDoc,
   arrayUnion,
-  ref,
-  uploadBytesResumable,
-  getDownloadURL,
   db,
   auth,
-  storage,
 } from "../../lib/firebase";
-import { handleFirestoreError, OperationType } from "../../lib/firestoreUtils";
 import { academicService } from "../../services/academicService";
-import { compressImage } from "../../utils/imageCompressor";
 import {
-  computeExcellencePoints,
-  computeAcademicIdentity,
-  getLevelData,
-  OUTSTANDING_BADGES,
-  getSubjectsForGrade,
-} from "../../utils/studentUtils";
-import {
-  Rss, FolderOpen, Megaphone, GraduationCap, ArrowRight, Star, LayoutGrid, BookOpen,
-  Award, Trophy, Crown, Languages, Sigma, Zap, Laptop, Calculator, Globe, Palette,
-  Briefcase, Library, Dna, Earth, Atom, Variable, Book, FlaskConical, Microscope,
-  ScrollText, User, ShieldCheck, Users, Pin, Lock, Bell, Sparkles, Feather, Compass,
-  Landmark, LineChart, Plus, Activity, BookOpenText, AlertCircle, Shirt, Camera,
-  MonitorPlay, Layers, FileUp, FileText, CheckCircle, Video, Radio, Edit2, Trash2,
-  Coffee, RefreshCw, FlipHorizontal, Upload, Eye, Save, Heart, MessageCircle, Share2,
-  MoreHorizontal, Image as ImageIcon, School as SchoolIcon, Calendar, X, ChevronLeft,
-  ChevronRight, ChevronDown, ChevronUp, Mic, MicOff, VideoOff, ThumbsUp, Send, Clock,
-  HelpCircle, Hand as HandIcon, PenTool, Search, Filter, MailQuestion, ShieldAlert,
-  Database, Bot, ClipboardCheck, Play, Target, Terminal, Bug, Info, Unlock, Download,
-  Minimize2, Maximize2, Scan, XCircle, MessageSquare, Loader2
+  GraduationCap,
+  Award,
+  Trophy,
+  Star,
+  User,
+  ShieldCheck,
+  Users,
+  Pin,
+  Lock,
+  Sparkles,
+  Plus,
+  Camera,
+  FileText,
+  CheckCircle,
+  Video,
+  Edit2,
+  Trash2,
+  Eye,
+  Heart,
+  MessageCircle,
+  Share2,
+  Image as ImageIcon,
+  X,
+  ChevronLeft,
+  ChevronRight,
+  Send,
+  Clock,
+  Zap,
+  Play,
+  Download,
+  Minimize2,
+  Maximize2,
+  MessageSquare,
+  Loader2,
+  BookOpen,
+  Bot,
+  AlertCircle,
+  Upload,
 } from "lucide-react";
-import { SchoolContent } from "../SchoolContent";
-import { BroadcastTicker } from "../BroadcastTicker";
-import { StudentLounge } from "../StudentLounge";
-import { StudentSupportForm } from "../StudentSupportForm";
-import { StudentSchedule } from "../StudentSchedule";
-import { ScheduleAlerter } from "../ScheduleAlerter";
 import { ConfirmDialog } from "../ConfirmDialog";
-import StrictContentViewer from "../StrictContentViewer";
-import { Station1Viewer } from "../Station1Viewer";
-import { SixthAcademyPro } from "../SixthAcademyPro";
-import { TransformerLogsViewer } from "../TransformerLogsViewer";
 import { BerqCharacter } from "../BerqCharacterManager";
-import { safeStorage, safeSessionStorage } from '../../lib/storage';
-import { processPdfInForeground, parseLiteralTextToBlocks } from "../../utils/pdfProcessor";
-import { SixtySecondChallenge } from "../SixtySecondChallenge";
-import { TeacherQuestionBank } from "../TeacherQuestionBank";
-import DevDashboard from "../DevDashboard";
-import { VerticalScrollPicker } from "./VerticalScrollPicker";
+import { safeStorage } from '../../lib/storage';
 import { RevealBlock, RenderTextWithTags } from "./RevealBlock";
 import { VideoComments } from "./VideoComments";
 import { PostCommentsSection } from "./PostCommentsSection";
-import { pushSocialNotification } from "./SocialNotifications";
 import {
-  sanitizeForFirestore,
-  stopStoryAudio,
-  playStoryAudio,
-  initStoryAudioContext,
   getSimulatedFileContent,
   generateQuestionsForDocument,
-  getSanitizedVideoUrl,
   formatLectureDescription,
   downloadDocumentFile,
 } from "./utils";
-import type { Teacher, MaterialField, Post, SchoolPlatformProps, PlatformTab, HandRaiseRequest, LiveQuestion } from "./types";
 import { useSchoolPlatform } from "./SchoolPlatformContext";
+
+const LazyPdfDocumentView = React.lazy(() => import("./LazyPdfViewer"));
+const StudentLounge = React.lazy(() => import("../StudentLounge").then(m => ({ default: m.StudentLounge })));
+const SixtySecondChallenge = React.lazy(() => import("../SixtySecondChallenge").then(m => ({ default: m.SixtySecondChallenge })));
+const AIQuestionAssistantModal = React.lazy(() => import("../AIQuestionAssistantModal").then(m => ({ default: m.AIQuestionAssistantModal })));
+const AIPaperExtractorModal = React.lazy(() => import("../AIPaperExtractorModal").then(m => ({ default: m.AIPaperExtractorModal })));
 
 export const cleanHomeworkForStudent = (content?: string): string => {
   if (!content) return "";
@@ -1792,19 +1762,21 @@ export const PlatformOverlays: React.FC = () => {
       {/* Lounge full-screen Modal */}
       <AnimatePresence>
         {isLoungeOpen && (
-          <StudentLounge
-            key="student-lounge-modal"
-            onClose={() => setIsLoungeOpen(false)}
-            userProfile={userProfile}
-            schoolId={resolvedSchoolId || schoolId}
-            grade={resolvedViewerStudentSection || resolvedStudentSection || grade}
-            isTeacher={!!isTeacher}
-            teacherData={teacherData}
-            teacherAssignedSections={teacherAssignedSections}
-            isLocked={platformLocks.loungeLock}
-            loungeLockMode={platformLocks.loungeLockMode}
-            parentTeacherChatLock={platformLocks.parentTeacherChatLock}
-          />
+          <Suspense fallback={<div className="fixed inset-0 z-[9999] bg-[#050A18]/90 flex items-center justify-center text-white text-xs font-bold">جاري فتح المجلس...</div>}>
+            <StudentLounge
+              key="student-lounge-modal"
+              onClose={() => setIsLoungeOpen(false)}
+              userProfile={userProfile}
+              schoolId={resolvedSchoolId || schoolId}
+              grade={resolvedViewerStudentSection || resolvedStudentSection || grade}
+              isTeacher={!!isTeacher}
+              teacherData={teacherData}
+              teacherAssignedSections={teacherAssignedSections}
+              isLocked={platformLocks.loungeLock}
+              loungeLockMode={platformLocks.loungeLockMode}
+              parentTeacherChatLock={platformLocks.parentTeacherChatLock}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
@@ -3236,72 +3208,64 @@ export const PlatformOverlays: React.FC = () => {
                       </div>
                     </div>
                   ) : isDirectPdf && !pdfLoadError ? (
-                    /* Case 3: Standard PDF documents via react-pdf */
+                    /* Case 3: Standard PDF documents via lazy react-pdf */
                     <div className="w-full flex flex-col items-center py-6 px-2 sm:px-4 space-y-6">
-                      <Document
-                        file={previewingFile.fileUrl}
-                        options={pdfOptions}
-                        onLoadSuccess={({ numPages }) => {
-                          setPreviewPdfNumPages(numPages);
-                          setPdfLoadError(false);
-                        }}
-                        onLoadProgress={({ loaded, total }) => {
-                          if (total > 0) {
-                            setPdfDownloadProgress(Math.round((loaded / total) * 100));
-                          }
-                        }}
-                        onLoadError={(err) => {
-                          console.warn("PDF load error:", err);
-                          setPdfLoadError(true);
-                        }}
-                        onSourceError={(err) => {
-                          console.warn("PDF source error:", err);
-                          setPdfLoadError(true);
-                        }}
-                        loading={
-                          <div className="text-white text-sm font-bold text-center p-8 bg-white/5 rounded-2xl border border-white/10 mt-10 max-w-md mx-auto space-y-4 shadow-2xl backdrop-blur-xl">
-                            <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400 text-2xl animate-pulse">
-                              📄
-                            </div>
-                            <div className="space-y-1">
-                              <p className="text-white font-black text-sm">جاري فتح وتجهيز صفحات المستند...</p>
-                              <p className="text-[11px] text-white/50">{previewingFile.title || 'ملف دراسي'} • {previewingFile.size || '30.8 MB'}</p>
-                            </div>
-                            {pdfDownloadProgress !== null && (
-                              <div className="space-y-1.5 pt-2">
-                                <div className="w-full bg-white/10 h-2 rounded-full overflow-hidden">
-                                  <div
-                                    className="bg-gradient-to-r from-amber-500 to-emerald-400 h-full transition-all duration-300 rounded-full"
-                                    style={{ width: `${pdfDownloadProgress}%` }}
-                                  />
-                                </div>
-                                <p className="text-[11px] text-amber-400 font-mono font-bold">تم تحميل {pdfDownloadProgress}%</p>
+                      <Suspense fallback={<div className="text-white text-xs font-bold p-8">جاري تهيئة مشغل المستندات...</div>}>
+                        <LazyPdfDocumentView
+                          file={previewingFile.fileUrl}
+                          options={pdfOptions}
+                          numPages={previewPdfNumPages}
+                          renderAllPages
+                          width={typeof window !== 'undefined' ? Math.min(window.innerWidth - 16, 900) : 900}
+                          onLoadSuccess={({ numPages }) => {
+                            setPreviewPdfNumPages(numPages);
+                            setPdfLoadError(false);
+                          }}
+                          onLoadProgress={({ loaded, total }) => {
+                            if (total > 0) {
+                              setPdfDownloadProgress(Math.round((loaded / total) * 100));
+                            }
+                          }}
+                          onLoadError={(err) => {
+                            console.warn("PDF load error:", err);
+                            setPdfLoadError(true);
+                          }}
+                          onSourceError={(err) => {
+                            console.warn("PDF source error:", err);
+                            setPdfLoadError(true);
+                          }}
+                          loading={
+                            <div className="text-white text-sm font-bold text-center p-8 bg-white/5 rounded-2xl border border-white/10 mt-10 max-w-md mx-auto space-y-4 shadow-2xl backdrop-blur-xl">
+                              <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400 text-2xl animate-pulse">
+                                📄
                               </div>
-                            )}
-                          </div>
-                        }
-                        error={null}
-                        className="flex flex-col items-center space-y-6 w-full max-w-5xl"
-                      >
-                        {previewPdfNumPages && previewPdfNumPages > 0 ? (
-                          Array.from(new Array(previewPdfNumPages), (el, index) => (
-                            <div key={`page_${index + 1}`} className="flex justify-center w-full px-1">
-                              <Page
-                                pageNumber={index + 1}
-                                renderTextLayer={false}
-                                renderAnnotationLayer={false}
-                                width={typeof window !== 'undefined' ? Math.min(window.innerWidth - 16, 900) : 900}
-                                className="rounded-xl overflow-hidden shadow-[0_10px_40px_rgba(0,0,0,0.5)] border border-white/10 bg-white"
-                                loading={
-                                  <div className="w-full h-80 flex items-center justify-center bg-white/5 rounded-xl border border-white/5 text-white/40 text-xs">
-                                    جاري تحضير صفحة {index + 1}...
+                              <div className="space-y-1">
+                                <p className="text-white font-black text-sm">جاري فتح وتجهيز صفحات المستند...</p>
+                                <p className="text-[11px] text-white/50">{previewingFile.title || 'ملف دراسي'} • {previewingFile.size || '30.8 MB'}</p>
+                              </div>
+                              {pdfDownloadProgress !== null && (
+                                <div className="space-y-1.5 pt-2">
+                                  <div className="w-full bg-white/10 h-2 rounded-full overflow-hidden">
+                                    <div
+                                      className="bg-gradient-to-r from-amber-500 to-emerald-400 h-full transition-all duration-300 rounded-full"
+                                      style={{ width: `${pdfDownloadProgress}%` }}
+                                    />
                                   </div>
-                                }
-                              />
+                                  <p className="text-[11px] text-amber-400 font-mono font-bold">تم تحميل {pdfDownloadProgress}%</p>
+                                </div>
+                              )}
                             </div>
-                          ))
-                        ) : null}
-                      </Document>
+                          }
+                          error={null}
+                          className="flex flex-col items-center space-y-6 w-full max-w-5xl"
+                          pageClassName="rounded-xl overflow-hidden shadow-[0_10px_40px_rgba(0,0,0,0.5)] border border-white/10 bg-white"
+                          renderPageLoading={(index) => (
+                            <div className="w-full h-80 flex items-center justify-center bg-white/5 rounded-xl border border-white/5 text-white/40 text-xs">
+                              جاري تحضير صفحة {index + 1}...
+                            </div>
+                          )}
+                        />
+                      </Suspense>
                     </div>
                   ) : (
                     /* Case 4: Simulated document contents fallback */
@@ -3435,35 +3399,41 @@ export const PlatformOverlays: React.FC = () => {
       {/* 60s Challenge Modal Triggered from Document */}
       <AnimatePresence>
         {isChallengeActive && activeFileChallengeQuestions && (
-          <SixtySecondChallenge 
-            key="sixty-second-challenge"
-            questions={activeFileChallengeQuestions}
-            onComplete={(score) => {
-              showToast(`أحسنت بطل! لقد أكملت التحدي بنجاح وحققت ${score} من أصل ${activeFileChallengeQuestions.length} 🏆`, "success");
-              setIsChallengeActive(false);
-              setActiveFileChallengeQuestions(null);
-            }}
-            onClose={() => {
-              setIsChallengeActive(false);
-              setActiveFileChallengeQuestions(null);
-            }}
-          />
+          <Suspense fallback={null}>
+            <SixtySecondChallenge 
+              key="sixty-second-challenge"
+              questions={activeFileChallengeQuestions}
+              onComplete={(score) => {
+                showToast(`أحسنت بطل! لقد أكملت التحدي بنجاح وحققت ${score} من أصل ${activeFileChallengeQuestions.length} 🏆`, "success");
+                setIsChallengeActive(false);
+                setActiveFileChallengeQuestions(null);
+              }}
+              onClose={() => {
+                setIsChallengeActive(false);
+                setActiveFileChallengeQuestions(null);
+              }}
+            />
+          </Suspense>
         )}
         
         {selectedAIQuestion && (
-          <AIQuestionAssistantModal
-            key="ai-question-assistant"
-            question={selectedAIQuestion}
-            onClose={() => setSelectedAIQuestion(null)}
-          />
+          <Suspense fallback={null}>
+            <AIQuestionAssistantModal
+              key="ai-question-assistant"
+              question={selectedAIQuestion}
+              onClose={() => setSelectedAIQuestion(null)}
+            />
+          </Suspense>
         )}
         
         {selectedPaperForExtraction && (
-          <AIPaperExtractorModal
-            key="ai-paper-extractor"
-            paper={selectedPaperForExtraction}
-            onClose={() => setSelectedPaperForExtraction(null)}
-          />
+          <Suspense fallback={null}>
+            <AIPaperExtractorModal
+              key="ai-paper-extractor"
+              paper={selectedPaperForExtraction}
+              onClose={() => setSelectedPaperForExtraction(null)}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 </>

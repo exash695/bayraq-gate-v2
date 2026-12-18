@@ -67,12 +67,15 @@ export const ScheduleAlerter: React.FC<Props> = ({ grade, isTeacher, teacherId, 
       const todaySchedules = schedules.filter(s => normalizeDay(s.day) === normalizeDay(currentDayAr) && !dismissedIds.has(s.id));
 
       for (const entry of todaySchedules) {
-        const timeParts = entry.time.split(' ');
+        const timeStr = typeof entry?.time === 'string' ? entry.time.trim() : '';
+        const timeParts = timeStr.split(' ');
         if (timeParts.length < 2) continue;
 
-        const clockParts = timeParts[0].split(':');
-        let hour = parseInt(clockParts[0]);
-        const minute = parseInt(clockParts[1]);
+        const clockParts = (timeParts[0] || '').split(':');
+        const hourParsed = parseInt(clockParts[0], 10);
+        const minute = parseInt(clockParts[1], 10);
+        if (isNaN(hourParsed) || isNaN(minute)) continue;
+        let hour = hourParsed;
         const period = timeParts[1]; // 'صباحاً', 'ظهراً', 'عصراً', 'مساءً'
 
         // Convert to 24h format for comparison
@@ -163,10 +166,10 @@ export const ScheduleAlerter: React.FC<Props> = ({ grade, isTeacher, teacherId, 
                 <div className="pt-4 border-t border-white/5 flex items-center justify-between">
                    <div className="flex items-center gap-3">
                       <div className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-[10px] font-black">
-                         {isTeacher ? activeAlert.className[0] : activeAlert.teacherName[0]}
+                         {isTeacher ? (activeAlert.className || 'ف')[0] : (activeAlert.teacherName || 'أ')[0]}
                       </div>
                       <span className="text-white/40 text-xs font-bold">
-                         {isTeacher ? activeAlert.className : `أ. ${activeAlert.teacherName}`}
+                         {isTeacher ? (activeAlert.className || 'الصف') : `أ. ${activeAlert.teacherName || 'الأستاذ'}`}
                       </span>
                    </div>
                    <button 

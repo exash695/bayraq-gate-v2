@@ -29,15 +29,35 @@ export const CRITICAL_MASCOT_IMAGES = [
 const SECONDARY_VIDEOS: string[] = [];
 
 /**
- * Checks if the user is on a slow or metered network connection
+ * Checks if the user is on a slow/metered network or constrained mobile/tablet device
+ * Works cross-platform: Chromium (Android/Desktop) + Apple iOS/iPadOS/macOS Safari + Firefox
  */
-function isLowBandwidthConnection(): boolean {
+function isConstrainedDevice(): boolean {
   if (typeof navigator === 'undefined') return false;
   const nav = navigator as any;
   if (nav.connection) {
     if (nav.connection.saveData === true) return true;
     const type = nav.connection.effectiveType;
     if (type === 'slow-2g' || type === '2g' || type === '3g') return true;
+  }
+  if (typeof nav.deviceMemory === 'number' && nav.deviceMemory < 4) {
+    return true;
+  }
+  if (typeof nav.hardwareConcurrency === 'number' && nav.hardwareConcurrency <= 4) {
+    return true;
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+        return true;
+      }
+    } catch {}
+    // iPhone / iPad Safari lack NetworkInformation API and have tight WebKit jetSam memory caps
+    const ua = nav.userAgent || '';
+    const isAppleTouch = /iPad|iPhone|iPod/.test(ua) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1);
+    if (isAppleTouch) {
+      return true;
+    }
   }
   return false;
 }
@@ -51,57 +71,43 @@ export function preloadSingleAsset(url: string) {
   PRELOADED_ASSETS.add(url);
 
   if (url.endsWith('.mp4') || url.endsWith('.webm')) {
-    if (!isLowBandwidthConnection()) {
+    if (!isConstrainedDevice()) {
       preloadVideoBlob(url);
     }
   } else {
     const img = new Image();
+    img.decoding = 'async';
     img.src = url;
   }
 }
 
 /**
- * Preloads assets smartly:
- * Lightweight images immediately.
- * Heavy MP4 videos only after the app has fully booted and only on adequate network speeds.
+ * Preloads assets smartly without blocking startup or wasting bandwidth on mobile/tablet/slow devices.
  */
 export function preloadAllMascotAssets() {
   if (typeof window === 'undefined') return;
+  if (isConstrainedDevice()) return;
 
-  // 1. Preload lightweight images in background
-  CRITICAL_MASCOT_IMAGES.forEach((imgUrl) => {
-    const img = new Image();
-    img.src = imgUrl;
-  });
-
-  // 2. Heavy video and school assets are delayed until the app is fully loaded & user is active
   const runBackgroundPreload = () => {
-    if (isLowBandwidthConnection()) {
-      // On weak/metered connections, preserve all network bandwidth for app features
-      return;
-    }
+    if (isConstrainedDevice()) return;
+
+    CRITICAL_MASCOT_IMAGES.forEach((imgUrl) => {
+      if (!PRELOADED_ASSETS.has(imgUrl)) {
+        PRELOADED_ASSETS.add(imgUrl);
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = imgUrl;
+      }
+    });
 
     preloadSchoolAssets();
-
-    // Sequentially preload videos with generous delay so we never choke bandwidth
-    let delay = 1000;
-    CRITICAL_MASCOT_VIDEOS.forEach((videoUrl) => {
-      setTimeout(() => {
-        if (!PRELOADED_ASSETS.has(videoUrl)) {
-          PRELOADED_ASSETS.add(videoUrl);
-          preloadVideoBlob(videoUrl);
-        }
-      }, delay);
-      delay += 2500;
-    });
   };
 
-  // Give initial UI and data fetching 5 seconds of clear bandwidth before any background media
   if ('requestIdleCallback' in window) {
     setTimeout(() => {
       (window as unknown as { requestIdleCallback: (cb: () => void) => void }).requestIdleCallback(runBackgroundPreload);
-    }, 4000);
+    }, 6000);
   } else {
-    setTimeout(runBackgroundPreload, 5000);
+    setTimeout(runBackgroundPreload, 7000);
   }
 }

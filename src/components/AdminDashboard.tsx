@@ -1286,7 +1286,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   useEffect(() => {
     checkUnreadIdeaBank();
-    const interval = setInterval(checkUnreadIdeaBank, 20000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      checkUnreadIdeaBank();
+    }, 30000);
 
     const handleReadUpdate = (e: any) => {
       const tab = e?.detail?.tab;

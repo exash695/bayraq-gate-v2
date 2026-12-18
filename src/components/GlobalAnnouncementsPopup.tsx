@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Sparkles, X, Bell, Maximize2, Megaphone } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { realtimeManager } from '../lib/realtimeManager';
+import { broadcastService } from '../services/broadcastService';
 
 interface GlobalAnnouncementsPopupProps {
   dashboardType: 'admin' | 'student' | 'teacher' | 'parent' | 'driver';
@@ -98,13 +99,24 @@ export const GlobalAnnouncementsPopup: React.FC<GlobalAnnouncementsPopupProps> =
       }
     };
 
-    const fetchAnnouncements = async () => {
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const fetchAnnouncements = async (force: boolean = false) => {
       try {
-        const res = await fetch('/api/firestore-docs/broadcasts');
-        if (!res.ok) return;
-        const json = await res.json();
-        const items = Array.isArray(json.items) ? json.items : (Array.isArray(json.data) ? json.data : []);
-        
+        const items = await broadcastService.getRawFirestoreBroadcasts(force);
+        if (!Array.isArray(items) || items.length === 0) {
+          try {
+            const cached = localStorage.getItem('cached_global_broadcasts');
+            if (cached && !isCancelled) {
+              const parsed = JSON.parse(cached);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                processAnnouncements(parsed);
+                return;
+              }
+            }
+          } catch {}
+        }
+
         try {
           localStorage.setItem('cached_global_broadcasts', JSON.stringify(items));
         } catch {
@@ -131,20 +143,31 @@ export const GlobalAnnouncementsPopup: React.FC<GlobalAnnouncementsPopupProps> =
       }
     };
 
-    fetchAnnouncements();
+    fetchAnnouncements(false);
 
     const unsubRealtime = realtimeManager.subscribe('broadcasts', () => {
-      fetchAnnouncements();
+      fetchAnnouncements(true);
     });
 
-    const handleLocalEvent = () => fetchAnnouncements();
+    const handleLocalEvent = () => fetchAnnouncements(true);
     window.addEventListener('app_broadcast_event', handleLocalEvent);
 
-    const interval = setInterval(fetchAnnouncements, 8000);
+    const scheduleNextPoll = () => {
+      if (isCancelled) return;
+      const delay = realtimeManager.isRealtimeActive() ? 45000 : 20000;
+      pollTimer = setTimeout(async () => {
+        if (isCancelled) return;
+        if (typeof document === 'undefined' || !document.hidden) {
+          await fetchAnnouncements(false);
+        }
+        scheduleNextPoll();
+      }, delay);
+    };
+    scheduleNextPoll();
 
     return () => {
       isCancelled = true;
-      clearInterval(interval);
+      if (pollTimer) clearTimeout(pollTimer);
       window.removeEventListener('app_broadcast_event', handleLocalEvent);
       unsubRealtime();
     };

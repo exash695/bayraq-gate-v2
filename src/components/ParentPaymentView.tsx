@@ -338,7 +338,10 @@ export const ParentPaymentView: React.FC<ParentPaymentViewProps> = ({
     };
 
     fetchFinanceData();
-    const interval = setInterval(fetchFinanceData, 30000); // Poll every 30 seconds
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchFinanceData();
+    }, 45000);
     
     // Subscribe to realtime updates for this student's data
     const unsubRealtime = realtimeManager.on('students', (event) => {

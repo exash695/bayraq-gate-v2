@@ -1,11 +1,7 @@
-import * as XLSX from 'xlsx';
 import { Capacitor } from '@capacitor/core';
 import { Share } from '@capacitor/share';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Device } from '@capacitor/device';
-
-import { jsPDF } from 'jspdf';
-import html2canvas from 'html2canvas';
 
 /**
  * Platform Detective
@@ -55,6 +51,10 @@ export const generatePDFBlobFromHTML = async (html: string): Promise<Blob> => {
   document.body.appendChild(container);
 
   try {
+    const [{ jsPDF }, { default: html2canvas }] = await Promise.all([
+      import('jspdf'),
+      import('html2canvas'),
+    ]);
     const pdf = new jsPDF({
       orientation: 'portrait',
       unit: 'mm',
@@ -239,6 +239,7 @@ export const printViaDOM = (html: string): boolean => {
  */
 export const exportToExcel = async (data: any[], fileName: string, sheetName: string = 'Sheet1') => {
   try {
+    const XLSX = await import('xlsx');
     const ws = XLSX.utils.json_to_sheet(data);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, sheetName);
@@ -268,7 +269,7 @@ export const exportToCSV = async (csvContent: string, fileName: string) => {
 /**
  * Unified PDF Save/Share
  */
-export const saveOrSharePDF = async (doc: jsPDF, fileName: string) => {
+export const saveOrSharePDF = async (doc: any, fileName: string) => {
   try {
     const actualFileName = fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`;
     const pdfBlob = doc.output('blob');

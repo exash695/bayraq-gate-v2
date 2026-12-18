@@ -395,8 +395,33 @@ function extractArrayItems(res: any): any[] {
   return [];
 }
 
+// Request coalescing + SWR freshness tracking to eliminate duplicate network storms
+const inflightGetRequests = new Map<string, Promise<any>>();
+const lastRevalidatedAt = new Map<string, number>();
+const SWR_FRESHNESS_MS = 4000;
+
+function coalescedApiGet(url: string): Promise<any> {
+  const existing = inflightGetRequests.get(url);
+  if (existing) return existing;
+  const req = api.get(url).finally(() => {
+    inflightGetRequests.delete(url);
+  });
+  inflightGetRequests.set(url, req);
+  return req;
+}
+
+function computeSnapshotSignature(payload: any): string {
+  try {
+    return JSON.stringify(payload);
+  } catch {
+    return String(Date.now());
+  }
+}
+
 export const onSnapshot: any = (q: any, callback: (snapshot: any) => void) => {
   let isCancelled = false;
+  let lastEmittedSig = '';
+  let realtimeDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   const collectionName = q.name || q.collectionName || (q.type === 'doc' ? q.collectionName : '');
   const docId = q.type === 'doc' ? q.id : undefined;
 
@@ -407,6 +432,7 @@ export const onSnapshot: any = (q: any, callback: (snapshot: any) => void) => {
   if (isDocQuery) {
     const cachedDoc = cacheService.get<any>(cacheKey);
     if (cachedDoc !== null && cachedDoc !== undefined) {
+      lastEmittedSig = computeSnapshotSignature(cachedDoc);
       queueMicrotask(() => {
         if (!isCancelled) {
           callback({
@@ -424,6 +450,7 @@ export const onSnapshot: any = (q: any, callback: (snapshot: any) => void) => {
     const cachedItems = cacheService.get<any[]>(cacheKey);
     if (Array.isArray(cachedItems) && cachedItems.length > 0) {
       const filtered = applyConstraints(cachedItems, q.constraints);
+      lastEmittedSig = computeSnapshotSignature(filtered);
       const docs = filtered.map((item: any) => {
         const id = item.id || item.uid || item._id;
         return {
@@ -452,16 +479,24 @@ export const onSnapshot: any = (q: any, callback: (snapshot: any) => void) => {
     }
   }
 
-  const fetchData = async () => {
+  const fetchData = async (force: boolean = false) => {
     try {
       const endpoint = getEndpoint(collectionName);
+      const now = Date.now();
+      const lastSync = lastRevalidatedAt.get(cacheKey) || 0;
+
+      if (!force && lastEmittedSig && now - lastSync < SWR_FRESHNESS_MS) {
+        return;
+      }
 
       if (q.type === 'doc' && q.id) {
         let res: any;
         try {
-          res = await api.get(`${endpoint}/${q.id}`);
+          res = await coalescedApiGet(`${endpoint}/${q.id}`);
+          lastRevalidatedAt.set(cacheKey, Date.now());
         } catch (fetchErr: any) {
-          if (!isCancelled) {
+          if (!isCancelled && lastEmittedSig !== 'null_doc') {
+            lastEmittedSig = 'null_doc';
             callback({
               exists: () => false,
               data: () => null,
@@ -480,21 +515,27 @@ export const onSnapshot: any = (q: any, callback: (snapshot: any) => void) => {
         }
 
         if (!isCancelled) {
-          callback({
-            exists: () => !!data,
-            data: () => data,
-            get: (field: string) => data?.[field] ?? data?.[camelToSnake(field)] ?? data?.[snakeToCamel(field)],
-            id: q.id,
-            metadata: { hasPendingWrites: false, fromCache: false },
-            ref: q
-          });
+          const nextSig = computeSnapshotSignature(data);
+          if (nextSig !== lastEmittedSig) {
+            lastEmittedSig = nextSig;
+            callback({
+              exists: () => !!data,
+              data: () => data,
+              get: (field: string) => data?.[field] ?? data?.[camelToSnake(field)] ?? data?.[snakeToCamel(field)],
+              id: q.id,
+              metadata: { hasPendingWrites: false, fromCache: false },
+              ref: q
+            });
+          }
         }
       } else {
         let res: any;
         try {
-          res = await api.get(endpoint);
+          res = await coalescedApiGet(endpoint);
+          lastRevalidatedAt.set(cacheKey, Date.now());
         } catch (fetchErr: any) {
-          if (!isCancelled) {
+          if (!isCancelled && !lastEmittedSig) {
+            lastEmittedSig = 'empty_col';
             callback({
               docs: [],
               size: 0,
@@ -516,6 +557,12 @@ export const onSnapshot: any = (q: any, callback: (snapshot: any) => void) => {
         const filteredItems = applyConstraints(rawItems, q.constraints);
 
         if (!isCancelled) {
+          const nextSig = computeSnapshotSignature(filteredItems);
+          if (nextSig === lastEmittedSig) {
+            return;
+          }
+          lastEmittedSig = nextSig;
+
           const docs = filteredItems.map((item: any) => {
             const id = item.id || item.uid || item._id;
             return {
@@ -544,31 +591,42 @@ export const onSnapshot: any = (q: any, callback: (snapshot: any) => void) => {
     }
   };
 
-  // 2. Network fetch in background
-  fetchData();
+  // 2. Network fetch in background (coalesced and respects recent SWR freshness)
+  fetchData(false);
 
-  // 3. Realtime WebSocket subscription
+  // 3. Realtime WebSocket subscription (debounced to prevent burst refetch storms)
   const unsubscribeRealtime = realtimeManager.subscribe(collectionName, docId, (event?: any) => {
     if (!isCancelled) {
       if (q.type === 'doc' && q.id && event?.data && (event.action === 'UPDATE' || event.action === 'INSERT')) {
         const data = event.data;
         cacheService.set(cacheKey, data);
-        callback({
-          exists: () => !!data,
-          data: () => data,
-          get: (field: string) => data?.[field] ?? data?.[camelToSnake(field)] ?? data?.[snakeToCamel(field)],
-          id: q.id,
-          metadata: { hasPendingWrites: false, fromCache: false },
-          ref: q
-        });
+        lastRevalidatedAt.set(cacheKey, Date.now());
+        const nextSig = computeSnapshotSignature(data);
+        if (nextSig !== lastEmittedSig) {
+          lastEmittedSig = nextSig;
+          callback({
+            exists: () => !!data,
+            data: () => data,
+            get: (field: string) => data?.[field] ?? data?.[camelToSnake(field)] ?? data?.[snakeToCamel(field)],
+            id: q.id,
+            metadata: { hasPendingWrites: false, fromCache: false },
+            ref: q
+          });
+        }
       } else {
-        fetchData();
+        if (realtimeDebounceTimer) clearTimeout(realtimeDebounceTimer);
+        realtimeDebounceTimer = setTimeout(() => {
+          realtimeDebounceTimer = null;
+          lastRevalidatedAt.delete(cacheKey);
+          fetchData(true);
+        }, 150);
       }
     }
   });
 
   return () => {
     isCancelled = true;
+    if (realtimeDebounceTimer) clearTimeout(realtimeDebounceTimer);
     unsubscribeRealtime();
   };
 };
@@ -578,15 +636,18 @@ export const getDoc: any = async (docRef: any) => {
   const cacheKey = `sql_doc_${collectionName}_${docRef.id}`;
   const cached = cacheService.get<any>(cacheKey);
   if (cached) {
-    // Revalidate in background
-    setTimeout(async () => {
-      try {
-        const endpoint = getEndpoint(collectionName);
-        const res = await api.get(`${endpoint}/${docRef.id}`);
-        const data = extractDocData(res, docRef.id);
-        if (data) cacheService.set(cacheKey, data);
-      } catch {}
-    }, 0);
+    const lastSync = lastRevalidatedAt.get(cacheKey) || 0;
+    if (Date.now() - lastSync >= SWR_FRESHNESS_MS) {
+      lastRevalidatedAt.set(cacheKey, Date.now());
+      setTimeout(async () => {
+        try {
+          const endpoint = getEndpoint(collectionName);
+          const res = await coalescedApiGet(`${endpoint}/${docRef.id}`);
+          const data = extractDocData(res, docRef.id);
+          if (data) cacheService.set(cacheKey, data);
+        } catch {}
+      }, 0);
+    }
 
     return {
       exists: () => true,
@@ -597,7 +658,8 @@ export const getDoc: any = async (docRef: any) => {
 
   try {
     const endpoint = getEndpoint(collectionName);
-    const res = await api.get(`${endpoint}/${docRef.id}`);
+    const res = await coalescedApiGet(`${endpoint}/${docRef.id}`);
+    lastRevalidatedAt.set(cacheKey, Date.now());
     const data = extractDocData(res, docRef.id);
     if (data) cacheService.set(cacheKey, data);
     return {
@@ -619,6 +681,7 @@ export const addDoc: any = async (colRef: any, data: any) => {
   const res = await api.post(endpoint, data);
   const id = res?.id || res?.data?.id || data?.id || `auto_${Date.now()}`;
   cacheService.remove(`sql_col_${colRef.name}`);
+  lastRevalidatedAt.delete(`sql_col_${colRef.name}`);
   return {
     id,
     ...res
@@ -629,6 +692,8 @@ export const updateDoc: any = async (docRef: any, data: any) => {
   const endpoint = getEndpoint(docRef.collectionName);
   cacheService.remove(`sql_doc_${docRef.collectionName}_${docRef.id}`);
   cacheService.remove(`sql_col_${docRef.collectionName}`);
+  lastRevalidatedAt.delete(`sql_doc_${docRef.collectionName}_${docRef.id}`);
+  lastRevalidatedAt.delete(`sql_col_${docRef.collectionName}`);
   return await api.patch(`${endpoint}/${docRef.id}`, data);
 };
 
@@ -636,6 +701,8 @@ export const setDoc: any = async (docRef: any, data: any, options?: any) => {
   const endpoint = getEndpoint(docRef.collectionName);
   cacheService.remove(`sql_doc_${docRef.collectionName}_${docRef.id}`);
   cacheService.remove(`sql_col_${docRef.collectionName}`);
+  lastRevalidatedAt.delete(`sql_doc_${docRef.collectionName}_${docRef.id}`);
+  lastRevalidatedAt.delete(`sql_col_${docRef.collectionName}`);
   return await api.patch(`${endpoint}/${docRef.id}`, data);
 };
 
@@ -643,6 +710,8 @@ export const deleteDoc: any = async (docRef: any) => {
   const endpoint = getEndpoint(docRef.collectionName);
   cacheService.remove(`sql_doc_${docRef.collectionName}_${docRef.id}`);
   cacheService.remove(`sql_col_${docRef.collectionName}`);
+  lastRevalidatedAt.delete(`sql_doc_${docRef.collectionName}_${docRef.id}`);
+  lastRevalidatedAt.delete(`sql_col_${docRef.collectionName}`);
   return await api.delete(`${endpoint}/${docRef.id}`);
 };
 
@@ -652,15 +721,18 @@ export const getDocs: any = async (q: any) => {
   const cachedItems = cacheService.get<any[]>(cacheKey);
 
   if (Array.isArray(cachedItems) && cachedItems.length > 0) {
-    // Revalidate in background
-    setTimeout(async () => {
-      try {
-        const endpoint = getEndpoint(collectionName);
-        const res = await api.get(endpoint);
-        const rawItems = extractArrayItems(res);
-        if (Array.isArray(rawItems)) cacheService.set(cacheKey, rawItems);
-      } catch {}
-    }, 0);
+    const lastSync = lastRevalidatedAt.get(cacheKey) || 0;
+    if (Date.now() - lastSync >= SWR_FRESHNESS_MS) {
+      lastRevalidatedAt.set(cacheKey, Date.now());
+      setTimeout(async () => {
+        try {
+          const endpoint = getEndpoint(collectionName);
+          const res = await coalescedApiGet(endpoint);
+          const rawItems = extractArrayItems(res);
+          if (Array.isArray(rawItems)) cacheService.set(cacheKey, rawItems);
+        } catch {}
+      }, 0);
+    }
 
     const filteredItems = applyConstraints(cachedItems, q.constraints);
     const docs = filteredItems.map((item: any) => {
@@ -684,7 +756,8 @@ export const getDocs: any = async (q: any) => {
 
   try {
     const endpoint = getEndpoint(collectionName);
-    const res = await api.get(endpoint);
+    const res = await coalescedApiGet(endpoint);
+    lastRevalidatedAt.set(cacheKey, Date.now());
     const rawItems = extractArrayItems(res);
     if (Array.isArray(rawItems)) {
       cacheService.set(cacheKey, rawItems);

@@ -10,6 +10,7 @@ import { BairaqAssetHistoryModal } from "../BairaqAssetHistoryModal";
 import { GlobalAnnouncementsBanner } from "../GlobalAnnouncementsBanner";
 import { GlobalAnnouncementsPopup } from "../GlobalAnnouncementsPopup";
 import { realtimeManager } from "../../lib/realtimeManager";
+import { broadcastService } from "../../services/broadcastService";
 
 export const DASHBOARDS_POSES = {
   admin: [
@@ -250,21 +251,17 @@ export const MediaManagementSection: React.FC<MediaManagementSectionProps> = ({ 
     return () => unsub();
   }, []);
 
-  // Fetch broadcasts from PostgreSQL API
-  const fetchBroadcasts = async () => {
+  // Fetch broadcasts from PostgreSQL API (coalesced)
+  const fetchBroadcasts = async (force: boolean = false) => {
     try {
-      const res = await fetch('/api/firestore-docs/broadcasts');
-      if (res.ok) {
-        const json = await res.json();
-        const items = Array.isArray(json.items) ? json.items : (Array.isArray(json.data) ? json.data : []);
-        const formatted = items.map((d: any) => {
-          const timestampMs = d.timestampMs || ((d.timestamp && typeof d.timestamp.toMillis === 'function')
-            ? d.timestamp.toMillis()
-            : (typeof d.timestamp === 'number' ? d.timestamp : Date.now()));
-          return { id: d.id, ...d, timestampMs };
-        }).sort((a: any, b: any) => b.timestampMs - a.timestampMs);
-        setPublishedGlobalAnns(formatted);
-      }
+      const items = await broadcastService.getRawFirestoreBroadcasts(force);
+      const formatted = items.map((d: any) => {
+        const timestampMs = d.timestampMs || ((d.timestamp && typeof d.timestamp.toMillis === 'function')
+          ? d.timestamp.toMillis()
+          : (typeof d.timestamp === 'number' ? d.timestamp : Date.now()));
+        return { id: d.id, ...d, timestampMs };
+      }).sort((a: any, b: any) => b.timestampMs - a.timestampMs);
+      setPublishedGlobalAnns(formatted);
     } catch (err: any) {
       console.warn("Notice loading broadcasts from PostgreSQL API:", err?.message || err);
     } finally {
@@ -273,19 +270,36 @@ export const MediaManagementSection: React.FC<MediaManagementSectionProps> = ({ 
   };
 
   useEffect(() => {
-    fetchBroadcasts();
+    let isCancelled = false;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+
+    fetchBroadcasts(false);
 
     const unsubRealtime = realtimeManager.subscribe('broadcasts', () => {
-      fetchBroadcasts();
+      if (!isCancelled) fetchBroadcasts(true);
     });
 
-    const handleLocalEvent = () => fetchBroadcasts();
+    const handleLocalEvent = () => {
+      if (!isCancelled) fetchBroadcasts(true);
+    };
     window.addEventListener('app_broadcast_event', handleLocalEvent);
 
-    const interval = setInterval(fetchBroadcasts, 8000);
+    const scheduleNextPoll = () => {
+      if (isCancelled) return;
+      const delay = realtimeManager.isRealtimeActive() ? 45000 : 20000;
+      pollTimer = setTimeout(async () => {
+        if (isCancelled) return;
+        if (typeof document === 'undefined' || !document.hidden) {
+          await fetchBroadcasts(false);
+        }
+        scheduleNextPoll();
+      }, delay);
+    };
+    scheduleNextPoll();
 
     return () => {
-      clearInterval(interval);
+      isCancelled = true;
+      if (pollTimer) clearTimeout(pollTimer);
       window.removeEventListener('app_broadcast_event', handleLocalEvent);
       unsubRealtime();
     };
