@@ -572,21 +572,29 @@ export const PostCommentsSection: React.FC<PostCommentsSectionProps> = ({
               className="flex-1 bg-black/40 border border-white/10 rounded-full pl-12 pr-5 py-3.5 text-white text-sm focus:outline-none focus:border-[#00E5FF]/50 transition-colors placeholder:text-white/30 font-bold"
             />
             {showTagMenuTarget === "comment" &&
-              classmates.map((c) => c.name).filter((n) => n.includes(tagSearch))
-                .length > 0 && (
+              Array.isArray(classmates) &&
+              classmates
+                .map((c) => String(c?.name || c?.fullName || ""))
+                .filter((n) => n && n.includes(tagSearch)).length > 0 && (
                 <div className="absolute bottom-full left-0 mb-2 max-h-40 overflow-y-auto bg-[#101935] border border-blue-500/30 rounded-xl shadow-[0_-10px_40px_rgba(0,0,0,0.5)] z-[60] w-64 text-right">
                   {classmates
-                    .filter((c) => c.name.includes(tagSearch))
-                    .map((c, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        onClick={() => insertTag(c.name)}
-                        className="w-full text-right px-4 py-2 text-white/90 hover:bg-blue-500/20 font-bold border-b border-white/5 last:border-0 hover:text-blue-400 text-sm cursor-pointer"
-                      >
-                        {c.name}
-                      </button>
-                    ))}
+                    .filter((c) => {
+                      const n = String(c?.name || c?.fullName || "");
+                      return n && n.includes(tagSearch);
+                    })
+                    .map((c, i) => {
+                      const name = String(c?.name || c?.fullName || "طالب");
+                      return (
+                        <button
+                          key={c?.id || `cm-${i}`}
+                          type="button"
+                          onClick={() => insertTag(name)}
+                          className="w-full text-right px-4 py-2 text-white/90 hover:bg-blue-500/20 font-bold border-b border-white/5 last:border-0 hover:text-blue-400 text-sm cursor-pointer"
+                        >
+                          {name}
+                        </button>
+                      );
+                    })}
                 </div>
               )}
             <button

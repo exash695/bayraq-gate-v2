@@ -8721,21 +8721,22 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
   };
 
   const teacherNotifications = isTeacher
-    ? notifications.filter(
-        (n) =>
-          !(
-            (n.title &&
-              (n.title.includes("مرحباً بك") ||
-                n.title.includes("Welcome to BAYRAQ") ||
-                n.title.includes("خطأ في"))) ||
-            n.type === "alarm"
-          ),
-      )
+    ? (notifications || []).filter((n) => {
+        const titleStr = String(n?.title || "");
+        return !(
+          (titleStr &&
+            (titleStr.includes("مرحباً بك") ||
+              titleStr.includes("Welcome to BAYRAQ") ||
+              titleStr.includes("خطأ في"))) ||
+          n?.type === "alarm"
+        );
+      })
     : [];
   const displayNotifications = (notifications || []).filter((n) => {
-    if (n.type === "broadcast" || n.type === "admin_broadcast") return true;
-    if (!n.title) return false;
-    const lowercaseTitle = n.title.toLowerCase();
+    if (n?.type === "broadcast" || n?.type === "admin_broadcast") return true;
+    const titleStr = String(n?.title || "");
+    if (!titleStr) return false;
+    const lowercaseTitle = titleStr.toLowerCase();
     if (
       lowercaseTitle.includes("مرحباً بك") ||
       lowercaseTitle.includes("welcome to bayraq")
@@ -8744,19 +8745,20 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
     if (
       lowercaseTitle.includes("خطأ في") ||
       lowercaseTitle.includes("خطأ") ||
-      n.type === "alarm"
+      n?.type === "alarm"
+    )
+      return false;
+    const msgStr = String(n?.message || "");
+    if (
+      msgStr &&
+      (msgStr.includes("تم نشر الإعلان") ||
+        msgStr.includes("أجهزة وواجهات جميع المستخدمين"))
     )
       return false;
     if (
-      n.message &&
-      (n.message.includes("تم نشر الإعلان") ||
-        n.message.includes("أجهزة وواجهات جميع المستخدمين"))
-    )
-      return false;
-    if (
-      n.title &&
-      (n.title.includes("تم نشر الإعلان") ||
-        (n.title === "نجاح" && n.message?.includes("تم نشر")))
+      titleStr &&
+      (titleStr.includes("تم نشر الإعلان") ||
+        (titleStr === "نجاح" && msgStr.includes("تم نشر")))
     )
       return false;
     return true;
@@ -9022,49 +9024,59 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
           className="h-full w-full flex flex-col min-h-0 flex-1 relative"
         >
           <Suspense fallback={<TabChunkFallback />}>
-            {isTeacher ? (
-              <TeacherViewWrapper title={activeTab}>
-                {renderTabContent()}
-              </TeacherViewWrapper>
-            ) : (
-              <StudentViewWrapper title={activeTab}>
-                {renderTabContent()}
-              </StudentViewWrapper>
-            )}
+            <ModularErrorBoundary
+              key={activeTab}
+              componentName="محتوى التبويب النشط"
+              fallbackTitle="تعذر عرض هذا القسم مؤقتاً"
+              fallbackSubtitle="حدث تعذر أثناء تحميل هذا التبويب. تم حفظ بياناتك وعزل الخطأ. يمكنك إعادة المحاولة أو الانتقال لتبويب آخر."
+              onReset={() => setActiveTab("feed", "Error recovery")}
+            >
+              {isTeacher ? (
+                <TeacherViewWrapper title={activeTab}>
+                  {renderTabContent()}
+                </TeacherViewWrapper>
+              ) : (
+                <StudentViewWrapper title={activeTab}>
+                  {renderTabContent()}
+                </StudentViewWrapper>
+              )}
+            </ModularErrorBoundary>
           </Suspense>
         </motion.div>
 
-        <StudentSupportForm
-          isOpen={isSupportOpen}
-          onClose={() => setIsSupportOpen(false)}
-          studentName={
-            isTeacher
-              ? teacherData?.name || "أستاذ"
-              : userProfile?.name || auth.currentUser?.displayName || "طالب"
-          }
-          grade={gradeName || grade}
-          userId={getCurrentUserId()}
-          role={isTeacher ? "teacher" : "student"}
-          isTeacher={isTeacher}
-          notifications={notifications}
-          onMarkNotificationAsRead={onMarkNotificationAsRead}
-          onDeleteNotification={onDeleteNotification}
-          onClearAllNotifications={onClearAllNotifications}
-          studentCode={
-            isTeacher
-              ? teacherData?.code || teacherData?.id || userProfile?.code
-              : userProfile?.studentCode || userProfile?.code
-          }
-          parentCode={userProfile?.parentCode}
-          onSocialUnreadCount={setSocialUnreadCount}
-          onMarkAllRead={() => {
-            setResolvedTicketCount(0);
-            if (onMarkNotificationAsRead && notifications) {
-              notifications.filter(n => !n.read).forEach(n => onMarkNotificationAsRead(n.id));
+        <ModularErrorBoundary componentName="الدعم والتوجيه">
+          <StudentSupportForm
+            isOpen={isSupportOpen}
+            onClose={() => setIsSupportOpen(false)}
+            studentName={
+              isTeacher
+                ? teacherData?.name || "أستاذ"
+                : userProfile?.name || auth.currentUser?.displayName || "طالب"
             }
-          }}
-          schoolId={schoolId}
-        />
+            grade={gradeName || grade}
+            userId={getCurrentUserId()}
+            role={isTeacher ? "teacher" : "student"}
+            isTeacher={isTeacher}
+            notifications={notifications}
+            onMarkNotificationAsRead={onMarkNotificationAsRead}
+            onDeleteNotification={onDeleteNotification}
+            onClearAllNotifications={onClearAllNotifications}
+            studentCode={
+              isTeacher
+                ? teacherData?.code || teacherData?.id || userProfile?.code
+                : userProfile?.studentCode || userProfile?.code
+            }
+            parentCode={userProfile?.parentCode}
+            onSocialUnreadCount={setSocialUnreadCount}
+            onMarkAllRead={() => {
+              setResolvedTicketCount(0);
+              if (onMarkNotificationAsRead && notifications) {
+                notifications.filter(n => !n.read).forEach(n => onMarkNotificationAsRead(n.id));
+              }
+            }}
+            schoolId={schoolId}
+          />
+        </ModularErrorBoundary>
 
         {/* Real-time Student Live Lesson Summons Banner - Disabled manually as per request */}
         {/* <AnimatePresence>
@@ -9347,7 +9359,9 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
         )}
       </AnimatePresence>
 
-      <PlatformOverlays />
+      <ModularErrorBoundary componentName="الواجهات التفاعلية">
+        <PlatformOverlays />
+      </ModularErrorBoundary>
       </div>
     </SchoolPlatformContext.Provider>
   );

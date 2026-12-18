@@ -43,7 +43,9 @@ import {
 import { getSanitizedVideoUrl } from "./utils";
 import { useSchoolPlatform } from "./SchoolPlatformContext";
 
-const LazyPdfDocumentView = React.lazy(() => import("./LazyPdfViewer"));
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
+
+const LazyPdfDocumentView = lazyWithRetry(() => import("./LazyPdfViewer"), "LazyPdfViewer");
 
 export const StudentLiveWatchTab: React.FC = () => {
   const { activeLiveQuiz, boardColor, boardImageScale, boardTool, camEnabled, cameraLayout, captureAndSyncPdf, clickingLiveReaction, currentShape, draw, floatingEmojis, getCurrentUserId, grade, gradeName, handRaises, handleDownloadBoard, handleDraw, handleSendLiveStreamReaction, handleStartDrawing, isLiveActive, isTeacher, isWhiteboardActive, isWindowObscured, laserPosition, liveTitle, micEnabled, onPipDragStart, onUpdateProfile, pdfFile, pdfPageNumber, pdfScale, pinnedQuestion, pipPosition, pipShape, realLiveAttendees, remoteStream, renderStroke, renderWhiteboardBackground, resolvedSchoolId, savedStudentNotes, schoolId, setActiveTab, setBoardColor, setBoardTool, setHandRaises, setLiveQuestions, setPdfNumPages, setPipShape, setSavedStudentNotes, setStudentLocalCamActive, setStudentLocalMicActive, setStudentPrivateNotes, setStudentQuizAnswered, setStudentQuizCorrect, setWhiteboardStrokes, sharedPdfPageBase64, showToast, startDrawing, stopDrawing, studentCanDraw, studentLiveControls, studentLocalCamActive, studentLocalMicActive, studentPrivateNotes, studentQuizAnswered, studentWatchSeconds, targetBroadcastGrade, teacherCameraEnabled, teacherMicEnabled, teacherVideoRef, userProfile, whiteboardImage, whiteboardStrokes } = useSchoolPlatform();

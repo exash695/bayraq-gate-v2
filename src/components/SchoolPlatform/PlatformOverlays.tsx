@@ -70,11 +70,13 @@ import {
 } from "./utils";
 import { useSchoolPlatform } from "./SchoolPlatformContext";
 
-const LazyPdfDocumentView = React.lazy(() => import("./LazyPdfViewer"));
-const StudentLounge = React.lazy(() => import("../StudentLounge").then(m => ({ default: m.StudentLounge })));
-const SixtySecondChallenge = React.lazy(() => import("../SixtySecondChallenge").then(m => ({ default: m.SixtySecondChallenge })));
-const AIQuestionAssistantModal = React.lazy(() => import("../AIQuestionAssistantModal").then(m => ({ default: m.AIQuestionAssistantModal })));
-const AIPaperExtractorModal = React.lazy(() => import("../AIPaperExtractorModal").then(m => ({ default: m.AIPaperExtractorModal })));
+import { lazyWithRetry } from "../../utils/lazyWithRetry";
+
+const LazyPdfDocumentView = lazyWithRetry(() => import("./LazyPdfViewer"), "LazyPdfViewer");
+const StudentLounge = lazyWithRetry(() => import("../StudentLounge").then(m => ({ default: m.StudentLounge })), "StudentLounge");
+const SixtySecondChallenge = lazyWithRetry(() => import("../SixtySecondChallenge").then(m => ({ default: m.SixtySecondChallenge })), "SixtySecondChallenge");
+const AIQuestionAssistantModal = lazyWithRetry(() => import("../AIQuestionAssistantModal").then(m => ({ default: m.AIQuestionAssistantModal })), "AIQuestionAssistantModal");
+const AIPaperExtractorModal = lazyWithRetry(() => import("../AIPaperExtractorModal").then(m => ({ default: m.AIPaperExtractorModal })), "AIPaperExtractorModal");
 
 export const cleanHomeworkForStudent = (content?: string): string => {
   if (!content) return "";
@@ -1573,9 +1575,10 @@ export const PlatformOverlays: React.FC = () => {
                 </AnimatePresence>
 
                 {showTagMenuTarget === "story" &&
+                  Array.isArray(classmates) &&
                   classmates
-                    .map((c) => c.name)
-                    .filter((n) => n.includes(tagSearch)).length > 0 && (
+                    .map((c) => String(c?.name || c?.fullName || ""))
+                    .filter((n) => n && n.includes(tagSearch)).length > 0 && (
                     <div className="fixed top-[20%] md:top-[10%] left-1/2 -translate-x-1/2 max-h-[50vh] overflow-y-auto bg-[#090D1C]/95 backdrop-blur-xl border-2 border-[#00E5FF]/60 rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.8)] z-[99999] w-[90%] max-w-sm text-right px-1 py-1">
                       <div className="pt-2 pb-1 px-3 border-b border-white/5 mb-1 flex items-center justify-between">
                         <span className="text-white/60 text-[10px] font-black uppercase tracking-widest">
@@ -1583,36 +1586,44 @@ export const PlatformOverlays: React.FC = () => {
                         </span>
                         <span className="text-[#00E5FF] text-[10px] font-black">
                           {
-                            classmates.filter((c) => c.name.includes(tagSearch))
-                              .length
+                            classmates.filter((c) => {
+                              const n = String(c?.name || c?.fullName || "");
+                              return n && n.includes(tagSearch);
+                            }).length
                           }{" "}
                           نتائج
                         </span>
                       </div>
                       {classmates
-                        .filter((c) => c.name.includes(tagSearch))
-                        .map((c, i) => (
-                          <button
-                            key={c.id || c.uid || c.name || `classmate-${i}`}
-                            type="button"
-                            onClick={() =>
-                              insertTag(
-                                c.name,
-                                newStoryContent,
-                                setNewStoryContent,
-                              )
-                            }
-                            className="w-full text-right px-4 py-3.5 text-white/90 hover:bg-[#00E5FF]/20 hover:text-[#00E5FF] font-black border-b border-white/5 last:border-0 text-sm cursor-pointer transition-all rounded-lg my-0.5 flex items-center justify-end gap-3 group"
-                          >
-                            <span className="truncate">{c.name}</span>
-                            <div className="w-6 h-6 rounded-full bg-white/5 group-hover:bg-[#00E5FF]/20 flex items-center justify-center border border-white/10 group-hover:border-[#00E5FF]/40 transition-colors">
-                              <User
-                                size={12}
-                                className="text-white/50 group-hover:text-[#00E5FF]"
-                              />
-                            </div>
-                          </button>
-                        ))}
+                        .filter((c) => {
+                          const n = String(c?.name || c?.fullName || "");
+                          return n && n.includes(tagSearch);
+                        })
+                        .map((c, i) => {
+                          const name = String(c?.name || c?.fullName || "طالب");
+                          return (
+                            <button
+                              key={c.id || c.uid || `classmate-${i}`}
+                              type="button"
+                              onClick={() =>
+                                insertTag(
+                                  name,
+                                  newStoryContent,
+                                  setNewStoryContent,
+                                )
+                              }
+                              className="w-full text-right px-4 py-3.5 text-white/90 hover:bg-[#00E5FF]/20 hover:text-[#00E5FF] font-black border-b border-white/5 last:border-0 text-sm cursor-pointer transition-all rounded-lg my-0.5 flex items-center justify-end gap-3 group"
+                            >
+                              <span className="truncate">{name}</span>
+                              <div className="w-6 h-6 rounded-full bg-white/5 group-hover:bg-[#00E5FF]/20 flex items-center justify-center border border-white/10 group-hover:border-[#00E5FF]/40 transition-colors">
+                                <User
+                                  size={12}
+                                  className="text-white/50 group-hover:text-[#00E5FF]"
+                                />
+                              </div>
+                            </button>
+                          );
+                        })}
                     </div>
                   )}
               </div>

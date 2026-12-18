@@ -51,12 +51,17 @@ export default class ErrorBoundary extends Component<Props, State> {
     }
   }
 
-  private handleReset = () => {
+  private handleReset = (returnHome: boolean = false) => {
     try {
-      // Only clear critical UI state to avoid losing all user data if possible,
-      // but clear cache if it looks like a persistent error
       localStorage.removeItem('active_tab'); 
+      localStorage.removeItem('s6_activeTab');
+      localStorage.removeItem('s6_target_tab');
+      localStorage.removeItem('s6_target_library_tab');
+      localStorage.removeItem('s6_target_control_tab');
       sessionStorage.clear();
+      if (returnHome) {
+        localStorage.removeItem('app_active_view');
+      }
     } catch (e) {}
     window.location.reload();
   };
@@ -107,21 +112,24 @@ export default class ErrorBoundary extends Component<Props, State> {
               </div>
             </div>
 
-            {/* Bottom Golden Text */}
-            <div className="absolute bottom-16 text-center w-full px-6">
-              <div className="flex flex-col items-center gap-4">
-                <div className="h-px w-32 bg-gradient-to-r from-transparent via-[#D4AF37]/40 to-transparent" />
-                <h2 className="text-xl md:text-2xl font-black text-white/40 tracking-widest uppercase">
-                  GATE 6 - RECOVERY MODE
-                </h2>
-                <div className="h-px w-32 bg-gradient-to-r from-transparent via-[#D4AF37]/40 to-transparent" />
-                
+            {/* Bottom Golden Text & Action */}
+            <div className="absolute bottom-10 text-center w-full px-6 max-w-xs mx-auto">
+              <div className="flex flex-col items-center gap-3">
                 <button
-                  onClick={this.handleReset}
-                  className="mt-4 text-[10px] text-white/10 hover:text-white/30 transition-colors uppercase tracking-widest cursor-pointer"
+                  type="button"
+                  onClick={() => this.handleReset(true)}
+                  className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#F59E0B] hover:from-[#F59E0B] hover:to-[#D4AF37] text-slate-950 font-black text-xs shadow-[0_4px_20px_rgba(212,175,55,0.25)] hover:scale-105 active:scale-95 transition-all cursor-pointer"
                 >
-                  إعادة التشغيل يدوياً
+                  العودة للشاشة الرئيسية
                 </button>
+
+                <div className="flex items-center gap-2 w-full justify-center mt-1">
+                  <div className="h-px w-10 bg-gradient-to-r from-transparent via-[#D4AF37]/40 to-transparent" />
+                  <span className="text-[10px] font-black text-white/30 tracking-widest uppercase font-mono">
+                    GATE 6 - RECOVERY MODE
+                  </span>
+                  <div className="h-px w-10 bg-gradient-to-r from-transparent via-[#D4AF37]/40 to-transparent" />
+                </div>
               </div>
             </div>
           </div>

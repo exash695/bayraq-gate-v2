@@ -95,15 +95,19 @@ export const StudentSupportForm: React.FC<StudentSupportFormProps> = ({
       const possibleIds = Array.from(allPossibleUserIds).filter(Boolean);
       const tickets = await supportService.fetchTickets(schoolId || undefined, possibleIds[0] || userId, possibleIds, effectiveRole);
       
-      const filtered = tickets.filter(t => {
-        const ticketUserId = t.userId?.toLowerCase();
-        const lowerPossibleIds = possibleIds.map(id => id.toLowerCase());
+      const filtered = (tickets || []).filter(t => {
+        const ticketUserId = String(t?.userId || '').toLowerCase();
+        const lowerPossibleIds = possibleIds.map(id => String(id || '').toLowerCase());
         return ticketUserId && lowerPossibleIds.includes(ticketUserId);
       });
       
       setAllTickets(filtered);
       const historyRecords = [...filtered]
-        .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+        .sort((a, b) => {
+          const timeB = b?.timestamp?.toMillis ? b.timestamp.toMillis() : (b?.timestamp ? new Date(b.timestamp).getTime() : 0);
+          const timeA = a?.timestamp?.toMillis ? a.timestamp.toMillis() : (a?.timestamp ? new Date(a.timestamp).getTime() : 0);
+          return (Number.isNaN(timeB) ? 0 : timeB) - (Number.isNaN(timeA) ? 0 : timeA);
+        });
       setHistory(historyRecords);
 
       // Mark all as read when opened
@@ -304,15 +308,19 @@ export const StudentSupportForm: React.FC<StudentSupportFormProps> = ({
       // Always show administrative messages
       if (n.type === 'admin_broadcast' || n.type === 'broadcast' || n.type === 'individual_admin' || n.isTicket) return true;
       
-      const title = (n.title || '').toLowerCase();
-      const msg = (n.message || n.body || n.description || '').toLowerCase();
+      const title = String(n?.title || '').toLowerCase();
+      const msg = String(n?.message || n?.body || n?.description || '').toLowerCase();
       if (!title && !msg) return false;
       if (title.includes('مرحباً بك') || title.includes('welcome to bayraq')) return false;
-      if (title.includes('خطأ في') || title.includes('خطأ') || n.type === 'alarm') return false;
+      if (title.includes('خطأ في') || title.includes('خطأ') || n?.type === 'alarm') return false;
       if (msg.includes('تم نشر الإعلان') || msg.includes('أجهزة وواجهات جميع المستخدمين')) return false;
       if (title.includes('تم نشر الإعلان') || (title === 'نجاح' && msg.includes('تم نشر'))) return false;
       return true;
-    }).sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+    }).sort((a, b) => {
+      const timeB = b?.timestamp?.toMillis ? b.timestamp.toMillis() : (b?.timestamp ? new Date(b.timestamp).getTime() : 0);
+      const timeA = a?.timestamp?.toMillis ? a.timestamp.toMillis() : (a?.timestamp ? new Date(a.timestamp).getTime() : 0);
+      return (Number.isNaN(timeB) ? 0 : timeB) - (Number.isNaN(timeA) ? 0 : timeA);
+    });
   }, [notifications, socialNotifications, allTickets]);
 
   const lastMarkedReadRef = React.useRef<string>('');

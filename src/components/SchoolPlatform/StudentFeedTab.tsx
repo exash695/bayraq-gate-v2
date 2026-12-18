@@ -100,9 +100,6 @@ export const StudentFeedTab: React.FC = () => {
         return (
           <div className="flex-1 overflow-y-auto no-scrollbar pb-24">
             <div className="px-0 md:px-4 py-4 md:py-6 space-y-4">
-              {/* السمة الموسمية السحابية العالمية */}
-              <SeasonalThemeBanner />
-
               {/* بوابة البث المباشر النشط للفرسان */}
               {isLiveActive && !isTeacher && (
                 <div
@@ -266,7 +263,7 @@ export const StudentFeedTab: React.FC = () => {
                                 : "text-white/90 font-black"
                             }`}
                           >
-                            {((user.userName || "فارس").trim().split(" ")[0]) || "فارس"}
+                            {((String(user?.userName || "فارس")).trim().split(" ")[0]) || "فارس"}
                           </span>
                         </button>
                       );
@@ -330,7 +327,7 @@ export const StudentFeedTab: React.FC = () => {
                     <div className="flex-1">
                       <span className="text-white/40 text-sm font-medium">
                         {isTeacher
-                          ? `بماذا تود توجيه طلبتك يا أستاذ ${teacherData?.name ? teacherData.name.split(" ")[0] : ""}؟`
+                          ? `بماذا تود توجيه طلبتك يا أستاذ ${teacherData?.name ? String(teacherData.name).split(" ")[0] : ""}؟`
                           : userProfile?.role === "admin"
                             ? `شارك إعلان أو توجيه كإدارة المدرسة للصف ${grade}...`
                             : `بماذا تفكر يا بطل ${schoolName}؟`}
@@ -416,7 +413,7 @@ export const StudentFeedTab: React.FC = () => {
                         }
                         placeholder={
                           isTeacher
-                            ? `بماذا تود توجيه طلبتك يا أستاذ ${teacherData?.name ? teacherData.name.split(" ")[0] : ""}؟`
+                            ? `بماذا تود توجيه طلبتك يا أستاذ ${teacherData?.name ? String(teacherData.name).split(" ")[0] : ""}؟`
                             : userProfile?.role === "admin"
                               ? `شارك إعلان أو توجيه كإدارة المدرسة للصف ${grade}...`
                               : `بماذا تفكر يا بطل ${schoolName}؟`
@@ -424,27 +421,34 @@ export const StudentFeedTab: React.FC = () => {
                         className="w-full bg-black/40 border border-white/10 rounded-2xl p-5 text-white text-base focus:outline-none focus:border-blue-500/50 min-h-[140px] resize-none shadow-inner"
                       />
                       {showTagMenuTarget === "post" &&
+                        Array.isArray(classmates) &&
                         classmates
-                          .map((c) => c.name)
-                          .filter((n) => n.includes(tagSearch)).length > 0 && (
+                          .map((c) => String(c?.name || c?.fullName || ""))
+                          .filter((n) => n && n.includes(tagSearch)).length > 0 && (
                           <div className="absolute top-full left-0 mt-1 max-h-40 overflow-y-auto bg-[#101935] border border-blue-500/30 rounded-xl shadow-2xl z-[50] w-64 text-right">
                             {classmates
-                              .filter((c) => c.name.includes(tagSearch))
-                              .map((c, i) => (
-                                <button
-                                  key={i}
-                                  onClick={() =>
-                                    insertTag(
-                                      c.name,
-                                      newPostContent,
-                                      setNewPostContent,
-                                    )
-                                  }
-                                  className="w-full text-right px-4 py-2 text-white/90 hover:bg-blue-500/20 font-bold border-b border-white/5 last:border-0 hover:text-blue-400 text-sm"
-                                >
-                                  {c.name}
-                                </button>
-                              ))}
+                              .filter((c) => {
+                                const n = String(c?.name || c?.fullName || "");
+                                return n && n.includes(tagSearch);
+                              })
+                              .map((c, i) => {
+                                const name = String(c?.name || c?.fullName || "طالب");
+                                return (
+                                  <button
+                                    key={c?.id || `cm-${i}`}
+                                    onClick={() =>
+                                      insertTag(
+                                        name,
+                                        newPostContent,
+                                        setNewPostContent,
+                                      )
+                                    }
+                                    className="w-full text-right px-4 py-2 text-white/90 hover:bg-blue-500/20 font-bold border-b border-white/5 last:border-0 hover:text-blue-400 text-sm"
+                                  >
+                                    {name}
+                                  </button>
+                                );
+                              })}
                           </div>
                         )}
                     </div>
@@ -507,10 +511,11 @@ export const StudentFeedTab: React.FC = () => {
               )}
 
               {/* قائمة المنشورات */}
-              {posts
+              {(posts || [])
+                .filter((p): p is NonNullable<typeof p> => Boolean(p && p.id))
                 .filter(
                   (post, index, self) =>
-                    index === self.findIndex((p) => p.id === post.id),
+                    index === self.findIndex((p) => p && p.id === post.id),
                 )
                 .map((post, idx) => (
                   <motion.div
@@ -580,21 +585,21 @@ export const StudentFeedTab: React.FC = () => {
                             <span className="text-white/20 text-[10px] font-bold uppercase tracking-widest leading-none">
                               {post.time}
                             </span>
-                            {post.targetSection && post.targetSection.trim() !== "" ? (
+                            {post.targetSection && typeof post.targetSection === "string" && post.targetSection.trim() !== "" ? (
                               <span className="px-1.5 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/20 text-blue-400/80 text-[9px] font-black flex items-center gap-1">
                                 <Users size={10} />
                                 {post.targetSection}
                               </span>
-                            ) : post.targetSections && post.targetSections.length > 0 ? (
+                            ) : Array.isArray(post.targetSections) && post.targetSections.length > 0 ? (
                               <span
                                 className="px-1.5 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/20 text-blue-400/80 text-[9px] font-black flex items-center gap-1 max-w-[240px] truncate"
-                                title={post.targetSections.join(" • ")}
+                                title={post.targetSections.map((s) => String(s || "")).join(" • ")}
                               >
                                 <Users size={10} className="shrink-0" />
                                 <span className="truncate">
                                   {post.targetSections.length <= 2
-                                    ? post.targetSections.join(" • ")
-                                    : `${post.targetSections[0]} (+${post.targetSections.length - 1})`}
+                                    ? post.targetSections.map((s) => String(s || "")).join(" • ")
+                                    : `${String(post.targetSections[0] || "")} (+${post.targetSections.length - 1})`}
                                 </span>
                               </span>
                             ) : post.type === "admin" ? (
@@ -862,7 +867,7 @@ export const StudentFeedTab: React.FC = () => {
                       )}
 
                       {/* Admin Notes */}
-                      {post.adminNotes && post.adminNotes.length > 0 && (
+                      {Array.isArray(post.adminNotes) && post.adminNotes.length > 0 && (
                         <div className="mt-4 bg-blue-500/5 backdrop-blur-sm border border-blue-500/10 rounded-2xl p-5 border-r-4 border-r-blue-500 relative overflow-hidden group/note">
                           <div className="absolute inset-0 bg-blue-500/5 opacity-0 group-hover/note:opacity-100 transition-opacity" />
                           {post.adminNotes.map((note, noteIdx) => (
@@ -873,7 +878,7 @@ export const StudentFeedTab: React.FC = () => {
                               <span className="font-black text-blue-400 text-[10px] block mb-2 uppercase tracking-[0.2em]">
                                 الإدارة 🏛️:
                               </span>
-                              <RenderTextWithTags text={note.content} />
+                              <RenderTextWithTags text={String(note?.content || "")} />
                             </div>
                           ))}
                         </div>

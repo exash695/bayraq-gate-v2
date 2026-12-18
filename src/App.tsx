@@ -1,4 +1,4 @@
-import { matchesTargetGrades, isSchoolMatch, matchesBroadcastAudience, normalizeCanonicalSchoolId, isRealSchoolId, isStrictSchoolMatch } from './utils/gradeMatcher';
+import { matchesTargetGrades, isSchoolMatch, matchesBroadcastAudience, normalizeCanonicalSchoolId, isRealSchoolId, isStrictSchoolMatch, extractSectionLetter } from './utils/gradeMatcher';
 import { formatParentGreetingTitle, cleanParentStudentName } from './utils/studentUtils';
 import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense } from "react";
 import { customAuth } from "./services/customAuthService";
@@ -30,6 +30,7 @@ import { handleFirestoreError, OperationType } from "./lib/firestoreUtils";
 import { getStudentLevelInfo, getProfessionalAvatar } from "./lib/avatarLevel";
 import { updateDailyLogin, updatePoints } from "./lib/pointsEngine";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { ModularErrorBoundary } from "./components/shared/ModularErrorBoundary";
 import { AuthPage } from "./components/AuthPage";
 
 // Instant Launch: Lazy loaded secondary modules (prevents 8.8MB download block)
@@ -3396,75 +3397,90 @@ export default function App() {
         }
 
         return (
-          <SchoolPlatform
-            highlightTasksSection={highlightTasksSection}
-            onClearHighlightTasks={() => setHighlightTasksSection(false)}
-            progress={progress}
-            setProgress={updateProgress}
-            schoolName={institutionName}
-            schoolId={selectedSchoolId || verifiedStudentInfo?.schoolId || userProfile?.schoolId || ""}
-            grade={selectedStudentGrade || verifiedStudentInfo?.grade || userProfile?.grade || ""}
-            gradeName={selectedStudentGrade || verifiedStudentInfo?.grade || userProfile?.grade || ""}
-            onBack={() => {
-              setActiveSection("mayadeen");
+          <ModularErrorBoundary
+            componentName="منصة المدرسة"
+            fallbackTitle="تعذر تحميل المنصة التعليمية مؤقتاً"
+            fallbackSubtitle="تمت حماية بيانات حسابك وعزل التعذر بنجاح. يمكنك إعادة المحاولة أو العودة للميادين مباشرة."
+            onReset={() => {
+              try {
+                safeStorage.removeItem("s6_activeTab");
+                safeStorage.removeItem("s6_target_tab");
+                safeStorage.removeItem("s6_target_library_tab");
+                safeStorage.removeItem("s6_target_control_tab");
+              } catch (e) {}
+              setActiveSection("hub");
             }}
-            language={settings.language}
-            portalType={portalType}
-            isTeacher={portalType === "teacher"}
-            teacherData={loggedInTeacher}
-            userProfile={(() => {
-              if (portalType === "student" && verifiedStudentInfo) {
-                return {
-                  ...userProfile,
-                  ...verifiedStudentInfo,
-                  photoURL: verifiedStudentInfo.photoURL || null,
-                  id: verifiedStudentInfo.id,
-                  studentCode:
-                    verifiedStudentInfo.code ||
-                    verifiedStudentInfo.studentCode ||
-                    verifiedStudentInfo.id,
-                  role: "student",
-                  isAdmin: false,
-                  adminType: null,
-                };
+          >
+            <SchoolPlatform
+              highlightTasksSection={highlightTasksSection}
+              onClearHighlightTasks={() => setHighlightTasksSection(false)}
+              progress={progress}
+              setProgress={updateProgress}
+              schoolName={institutionName}
+              schoolId={selectedSchoolId || verifiedStudentInfo?.schoolId || userProfile?.schoolId || ""}
+              grade={selectedStudentGrade || verifiedStudentInfo?.grade || userProfile?.grade || ""}
+              gradeName={selectedStudentGrade || verifiedStudentInfo?.grade || userProfile?.grade || ""}
+              onBack={() => {
+                setActiveSection("mayadeen");
+              }}
+              language={settings.language}
+              portalType={portalType}
+              isTeacher={portalType === "teacher"}
+              teacherData={loggedInTeacher}
+              userProfile={(() => {
+                if (portalType === "student" && verifiedStudentInfo) {
+                  return {
+                    ...userProfile,
+                    ...verifiedStudentInfo,
+                    photoURL: verifiedStudentInfo.photoURL || null,
+                    id: verifiedStudentInfo.id,
+                    studentCode:
+                      verifiedStudentInfo.code ||
+                      verifiedStudentInfo.studentCode ||
+                      verifiedStudentInfo.id,
+                    role: "student",
+                    isAdmin: false,
+                    adminType: null,
+                  };
+                }
+                if (portalType === "admin-observer" && verifiedStudentInfo) {
+                  return {
+                    ...userProfile,
+                    ...verifiedStudentInfo,
+                    role: "admin",
+                    isAdmin: true,
+                    adminType: "observer",
+                  };
+                }
+                return (
+                  userProfile ||
+                  (verifiedStudentInfo
+                    ? {
+                        id: verifiedStudentInfo.id,
+                        studentCode:
+                          verifiedStudentInfo.code ||
+                          verifiedStudentInfo.studentCode ||
+                          verifiedStudentInfo.id,
+                        ...verifiedStudentInfo,
+                      }
+                    : null)
+                );
+              })()}
+              onOpenNotifications={() => setIsNotificationDrawerOpen(true)}
+              onUpdateProfile={(data) => {
+                setUserProfile((prev: any) => ({ ...prev, ...data }));
+                setVerifiedStudentInfo((prev: any) =>
+                  prev ? { ...prev, ...data } : prev,
+                );
+              }}
+              onMarkNotificationAsRead={markNotificationAsRead}
+              onDeleteNotification={(id) =>
+                setNotifications((prev) => prev.filter((n) => n.id !== id))
               }
-              if (portalType === "admin-observer" && verifiedStudentInfo) {
-                return {
-                  ...userProfile,
-                  ...verifiedStudentInfo,
-                  role: "admin",
-                  isAdmin: true,
-                  adminType: "observer",
-                };
-              }
-              return (
-                userProfile ||
-                (verifiedStudentInfo
-                  ? {
-                      id: verifiedStudentInfo.id,
-                      studentCode:
-                        verifiedStudentInfo.code ||
-                        verifiedStudentInfo.studentCode ||
-                        verifiedStudentInfo.id,
-                      ...verifiedStudentInfo,
-                    }
-                  : null)
-              );
-            })()}
-            onOpenNotifications={() => setIsNotificationDrawerOpen(true)}
-            onUpdateProfile={(data) => {
-              setUserProfile((prev: any) => ({ ...prev, ...data }));
-              setVerifiedStudentInfo((prev: any) =>
-                prev ? { ...prev, ...data } : prev,
-              );
-            }}
-            onMarkNotificationAsRead={markNotificationAsRead}
-            onDeleteNotification={(id) =>
-              setNotifications((prev) => prev.filter((n) => n.id !== id))
-            }
-            onClearAllNotifications={() => setNotifications([])}
-            notifications={memoizedNotifications}
-          />
+              onClearAllNotifications={() => setNotifications([])}
+              notifications={memoizedNotifications}
+            />
+          </ModularErrorBoundary>
         );
       }
       case "profile-setup":

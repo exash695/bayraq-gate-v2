@@ -34,8 +34,10 @@ export const RevealBlock: React.FC<RevealBlockProps> = ({ label, text }) => {
 };
 
 export const RenderTextWithTags: React.FC<{ text: string }> = ({ text }) => {
-  if (!text) return null;
-  const parts = text.split(/(\s+)/);
+  if (text === null || text === undefined) return null;
+  const str = typeof text === "string" ? text : String(text);
+  if (!str) return null;
+  const parts = str.split(/(\s+)/);
   return (
     <>
       {parts.map((part, i) => {
