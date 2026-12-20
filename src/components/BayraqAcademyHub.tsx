@@ -72,7 +72,7 @@ export interface Bookstore {
 }
 
 interface BayraqAcademyHubProps {
-  onVerify: (code: string, isParent: boolean) => void;
+  onVerify: (code: string, isParent: boolean) => void | Promise<void>;
   onBack: () => void;
   isVerifying?: boolean;
   savedCode?: string;
@@ -472,7 +472,7 @@ export const BayraqAcademyHub: React.FC<BayraqAcademyHubProps> = ({
     await syncAcademyStudentProfile(updated);
   };
 
-  const handleInstructorSubmit = (e: React.FormEvent) => {
+  const handleInstructorSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = instructorCodeInput.trim().toUpperCase();
     if (!clean) {
@@ -484,7 +484,11 @@ export const BayraqAcademyHub: React.FC<BayraqAcademyHubProps> = ({
       return;
     }
     setInstructorError('');
-    onVerify(clean, false);
+    try {
+      await onVerify(clean, false);
+    } catch (err: any) {
+      setInstructorError(err?.message || 'تعذر التحقق من كود الأستاذ، يرجى التأكد والمحاولة مرة أخرى.');
+    }
   };
 
   const handleCopyText = (text: string, key: string) => {
@@ -527,6 +531,40 @@ export const BayraqAcademyHub: React.FC<BayraqAcademyHubProps> = ({
     return courses.filter(c => hasAnyCourseAccess(studentProfile, c.instructorId));
   }, [courses, studentProfile]);
 
+  const [seenTabCounts, setSeenTabCounts] = useState<Partial<Record<HubTab, number>>>(() => {
+    try {
+      const raw = localStorage.getItem('bayraq_academy_hub_seen_tabs');
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    const currentCount =
+      activeTab === 'discover'
+        ? gradeMatchedCourses.length
+        : activeTab === 'my_courses'
+        ? myUnlockedCourses.length
+        : activeTab === 'bookstores'
+        ? bookstores.length
+        : 0;
+    setSeenTabCounts(prev => {
+      if (prev[activeTab] === currentCount) return prev;
+      const next = { ...prev, [activeTab]: currentCount };
+      try {
+        localStorage.setItem('bayraq_academy_hub_seen_tabs', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, [activeTab, gradeMatchedCourses.length, myUnlockedCourses.length, bookstores.length]);
+
+  const getUnreadBadge = (tab: HubTab, total: number): number | undefined => {
+    if (activeTab === tab || total <= 0) return undefined;
+    const seen = seenTabCounts[tab] ?? 0;
+    return total > seen ? total - seen : undefined;
+  };
+
   const bottomNavItems: {
     id: HubTab;
     label: string;
@@ -534,9 +572,9 @@ export const BayraqAcademyHub: React.FC<BayraqAcademyHubProps> = ({
     accent: 'teal' | 'emerald' | 'indigo' | 'cyan';
     count?: number;
   }[] = [
-    { id: 'discover', label: 'الدورات', icon: Compass, accent: 'teal', count: gradeMatchedCourses.length || undefined },
-    { id: 'my_courses', label: 'دوراتي', icon: FolderCheck, accent: 'emerald', count: myUnlockedCourses.length || undefined },
-    { id: 'bookstores', label: 'المكاتب', icon: Store, accent: 'cyan', count: bookstores.length || undefined },
+    { id: 'discover', label: 'الدورات', icon: Compass, accent: 'teal', count: getUnreadBadge('discover', gradeMatchedCourses.length) },
+    { id: 'my_courses', label: 'دوراتي', icon: FolderCheck, accent: 'emerald', count: getUnreadBadge('my_courses', myUnlockedCourses.length) },
+    { id: 'bookstores', label: 'المكاتب', icon: Store, accent: 'cyan', count: getUnreadBadge('bookstores', bookstores.length) },
     { id: 'profile', label: 'حسابي', icon: UserCircle2, accent: 'indigo' },
   ];
 
@@ -715,17 +753,22 @@ export const BayraqAcademyHub: React.FC<BayraqAcademyHubProps> = ({
         <div className="absolute top-1/3 -left-24 w-[420px] h-[320px] rounded-full bg-indigo-500/10 blur-[135px]" />
       </div>
 
-      {/* Compact Top App Bar */}
-      <header className="sticky top-0 z-40 w-full bg-[#0B1224]/92 backdrop-blur-xl border-b border-slate-800/80 px-4 sm:px-6 h-14 flex items-center">
-        <div className="max-w-5xl mx-auto w-full flex items-center justify-between gap-3">
+      {/* Refined Top App Bar */}
+      <header className="sticky top-0 z-40 w-full bg-[#0B1224]/94 backdrop-blur-xl border-b border-slate-700/60 shadow-[0_6px_28px_rgba(2,6,23,0.45)] px-3.5 sm:px-6 py-2.5">
+        <div className="max-w-5xl mx-auto w-full flex items-center justify-between gap-2.5">
           {/* Right Zone: Brand Title */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-teal-400/20 to-indigo-500/20 border border-teal-400/30 text-teal-300 flex items-center justify-center shrink-0">
-              <GraduationCap size={19} />
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-teal-400/25 via-cyan-500/15 to-indigo-500/25 border border-teal-400/35 text-teal-300 flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(45,212,191,0.12)]">
+              <GraduationCap size={20} />
             </div>
-            <h1 className="text-sm sm:text-base font-black text-white truncate whitespace-nowrap">
-              أكاديمية بيرق الرقمية
-            </h1>
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-black text-white leading-snug break-words">
+                أكاديمية بيرق الرقمية
+              </h1>
+              <p className="text-[10px] sm:text-[11px] font-bold text-teal-300/80 leading-tight mt-0.5">
+                منصة الدورات التفاعلية الذكية
+              </p>
+            </div>
           </div>
 
           {/* Left Zone: Instructor Login Trigger + Back Arrow */}
@@ -736,7 +779,7 @@ export const BayraqAcademyHub: React.FC<BayraqAcademyHubProps> = ({
                 setInstructorError('');
                 setShowInstructorModal(true);
               }}
-              className="h-9 px-3 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-indigo-200 text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              className="h-9 px-3 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/35 text-indigo-200 text-[11px] sm:text-xs font-bold flex items-center gap-1.5 transition-colors whitespace-nowrap"
             >
               <GraduationCap size={15} className="text-indigo-300" />
               <span>دخول الأستاذ</span>
@@ -747,7 +790,7 @@ export const BayraqAcademyHub: React.FC<BayraqAcademyHubProps> = ({
               onClick={onBack}
               title="الرجوع"
               aria-label="الرجوع"
-              className="w-9 h-9 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/60 text-slate-200 flex items-center justify-center transition-colors"
+              className="w-9 h-9 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/60 text-slate-200 flex items-center justify-center transition-colors shrink-0"
             >
               <ArrowRight size={17} />
             </button>

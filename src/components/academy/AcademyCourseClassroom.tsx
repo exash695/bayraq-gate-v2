@@ -236,7 +236,43 @@ export const AcademyCourseClassroom: React.FC<AcademyCourseClassroomProps> = ({
     }
   };
 
+  // Track completed exams per student & course (persisted locally + matched against course.submissions)
+  const studentAttemptKey = String(studentCode || studentId || studentName || 'guest').trim().toLowerCase();
+  const completedStorageKey = `bayraq_acad_completed_exams_${studentAttemptKey}_${courseKey}`;
+  const [completedExamsMap, setCompletedExamsMap] = useState<
+    Record<string, { score: number; total: number; pct: number; submittedAt: string }>
+  >(() => {
+    try {
+      const raw = localStorage.getItem(completedStorageKey);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const getExamCompletion = (examId: string) => {
+    if (completedExamsMap[examId]) return completedExamsMap[examId];
+    const match = (course.submissions || []).find(sub => {
+      if (sub.examId !== examId) return false;
+      const subCode = String(sub.studentCode || '').trim().toLowerCase();
+      const subName = String(sub.studentName || '').trim().toLowerCase();
+      if (studentCode && subCode && subCode === String(studentCode).trim().toLowerCase()) return true;
+      if (studentName && subName && subName === String(studentName).trim().toLowerCase()) return true;
+      return false;
+    });
+    if (match) {
+      return {
+        score: Number(match.score) || 0,
+        total: Number(match.total) || 1,
+        pct: Number(match.percentage) || 0,
+        submittedAt: match.submittedAt || '',
+      };
+    }
+    return null;
+  };
+
   const handleStartExam = (exam: AcademyExam) => {
+    if (getExamCompletion(exam.id)) return;
     setRunningExam(exam);
     setExamAnswers({});
     setExamSubmitted(false);
@@ -252,8 +288,20 @@ export const AcademyCourseClassroom: React.FC<AcademyCourseClassroomProps> = ({
     }
     const total = runningExam.questions.length || 1;
     const pct = Math.round((correct / total) * 100);
+    const submittedAt = new Date().toISOString();
     setExamSubmitted(true);
     setExamScore({ score: correct, total, pct });
+
+    setCompletedExamsMap(prev => {
+      const next = {
+        ...prev,
+        [runningExam.id]: { score: correct, total, pct, submittedAt },
+      };
+      try {
+        localStorage.setItem(completedStorageKey, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
 
     const newSubmission = {
       id: `sub_${Date.now()}`,
@@ -264,13 +312,13 @@ export const AcademyCourseClassroom: React.FC<AcademyCourseClassroomProps> = ({
       score: correct,
       total,
       percentage: pct,
-      submittedAt: new Date().toISOString(),
+      submittedAt,
     };
 
     const updated: AcademyCourseDoc = {
       ...course,
       submissions: [newSubmission, ...(course.submissions || [])],
-      updatedAt: new Date().toISOString(),
+      updatedAt: submittedAt,
     };
     await persistCoursePatch(updated);
   };
@@ -319,6 +367,49 @@ export const AcademyCourseClassroom: React.FC<AcademyCourseClassroomProps> = ({
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
+  const seenStorageKey = `bayraq_acad_student_seen_${studentAttemptKey}_${courseKey}`;
+  const [seenTabCounts, setSeenTabCounts] = useState<Partial<Record<ClassroomTab, number>>>(() => {
+    try {
+      const raw = localStorage.getItem(seenStorageKey);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const tabTotals: Record<ClassroomTab, number> = {
+    curriculum: allLectures.length,
+    exams: publishedExams.length,
+    live: liveNowCount,
+    qa: (course.qaItems || []).length,
+  };
+
+  useEffect(() => {
+    const curTotal =
+      activeTab === 'curriculum'
+        ? allLectures.length
+        : activeTab === 'exams'
+        ? publishedExams.length
+        : activeTab === 'live'
+        ? liveNowCount
+        : (course.qaItems || []).length;
+    setSeenTabCounts(prev => {
+      if (prev[activeTab] === curTotal) return prev;
+      const next = { ...prev, [activeTab]: curTotal };
+      try {
+        localStorage.setItem(seenStorageKey, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, [activeTab, allLectures.length, publishedExams.length, liveNowCount, course.qaItems, seenStorageKey]);
+
+  const getTabUnread = (tab: ClassroomTab): number | undefined => {
+    const total = tabTotals[tab];
+    if (activeTab === tab || total <= 0) return undefined;
+    const seen = seenTabCounts[tab] ?? 0;
+    return total > seen ? total - seen : undefined;
+  };
+
   const bottomNavItems: {
     id: ClassroomTab;
     label: string;
@@ -326,10 +417,10 @@ export const AcademyCourseClassroom: React.FC<AcademyCourseClassroomProps> = ({
     accent: 'teal' | 'indigo' | 'rose' | 'cyan';
     count?: number;
   }[] = [
-    { id: 'curriculum', label: 'المحاضرات', icon: BookOpen, accent: 'teal', count: allLectures.length || undefined },
-    { id: 'exams', label: 'الاختبارات', icon: FileCheck2, accent: 'indigo', count: publishedExams.length || undefined },
-    { id: 'live', label: 'البث', icon: Radio, accent: 'rose', count: liveNowCount || undefined },
-    { id: 'qa', label: 'الأسئلة', icon: MessageSquare, accent: 'cyan', count: (course.qaItems || []).length || undefined },
+    { id: 'curriculum', label: 'المحاضرات', icon: BookOpen, accent: 'teal', count: getTabUnread('curriculum') },
+    { id: 'exams', label: 'الاختبارات', icon: FileCheck2, accent: 'indigo', count: getTabUnread('exams') },
+    { id: 'live', label: 'البث', icon: Radio, accent: 'rose', count: getTabUnread('live') },
+    { id: 'qa', label: 'الأسئلة', icon: MessageSquare, accent: 'cyan', count: getTabUnread('qa') },
   ];
 
   const accentThemes = {
@@ -347,24 +438,32 @@ export const AcademyCourseClassroom: React.FC<AcademyCourseClassroomProps> = ({
         <div className="absolute top-1/3 -left-24 w-[400px] h-[320px] rounded-full bg-indigo-500/10 blur-[130px]" />
       </div>
 
-      {/* Ultra-Clean Top Header */}
-      <header className="relative z-20 bg-[#0B1224]/92 backdrop-blur-xl border-b border-slate-800/80 px-4 sm:px-6 py-3 shrink-0">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-teal-400/20 to-indigo-500/20 border border-teal-400/30 text-teal-300 flex items-center justify-center shrink-0">
-              <GraduationCap size={19} />
+      {/* Refined Top Header — Full Title Visible */}
+      <header className="relative z-20 bg-gradient-to-l from-[#0C1730]/96 via-[#0B1224]/95 to-[#0E1A33]/96 backdrop-blur-xl border-b border-teal-400/20 shadow-[0_8px_32px_rgba(2,6,23,0.5)] px-3.5 sm:px-6 py-3 shrink-0">
+        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-teal-400/25 via-cyan-500/15 to-indigo-500/25 border border-teal-400/35 text-teal-300 flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(45,212,191,0.14)] mt-0.5 sm:mt-0">
+              <GraduationCap size={20} />
             </div>
-            <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-black text-white truncate leading-tight">
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm sm:text-base font-black text-white leading-snug break-words">
                 {course.courseTitle}
               </h2>
-              <p className="text-[11px] text-slate-400 truncate mt-0.5">
+              <p className="text-[11px] font-medium text-slate-300/80 leading-snug break-words mt-0.5">
                 {course.instructorName} · {course.subject} · {course.grade}
               </p>
             </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="sm:hidden w-9 h-9 rounded-xl bg-slate-800/85 hover:bg-slate-700/85 border border-slate-700/60 text-slate-200 flex items-center justify-center shrink-0"
+              title="إغلاق"
+            >
+              <X size={18} />
+            </button>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center justify-end gap-2 shrink-0">
             {!isFullyUnlocked ? (
               <button
                 type="button"
@@ -372,21 +471,20 @@ export const AcademyCourseClassroom: React.FC<AcademyCourseClassroomProps> = ({
                 className="h-9 px-3.5 rounded-xl bg-gradient-to-l from-teal-400 to-cyan-400 hover:brightness-105 text-slate-950 text-xs font-black flex items-center gap-1.5 whitespace-nowrap shadow-sm"
               >
                 <KeyRound size={14} />
-                <span className="hidden sm:inline">
+                <span>
                   {hasAnySubscription ? 'إضافة كود فصل / دورة' : 'تفعيل هذه الدورة'}
                 </span>
-                <span className="sm:hidden">{hasAnySubscription ? 'كود إضافي' : 'تفعيل'}</span>
               </button>
             ) : (
-              <span className="hidden sm:inline-flex items-center gap-1 text-xs font-bold text-emerald-400 whitespace-nowrap">
-                <ShieldCheck size={15} />
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-400/30 text-[11px] font-bold text-emerald-300 whitespace-nowrap">
+                <ShieldCheck size={14} />
                 <span>الدورة مفعّلة بالكامل</span>
               </span>
             )}
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/60 text-slate-200 flex items-center justify-center"
+              className="hidden sm:flex w-9 h-9 rounded-xl bg-slate-800/85 hover:bg-slate-700/85 border border-slate-700/60 text-slate-200 items-center justify-center shrink-0"
               title="إغلاق"
             >
               <X size={18} />
@@ -770,37 +868,67 @@ export const AcademyCourseClassroom: React.FC<AcademyCourseClassroomProps> = ({
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {publishedExams.map(ex => (
-                    <div
-                      key={ex.id}
-                      className="bg-[#111B30]/90 border border-slate-700/50 rounded-2xl p-5 flex flex-col justify-between gap-4"
-                    >
-                      <div className="space-y-1.5">
-                        <div className="flex items-center gap-2">
-                          {ex.type === 'challenge60' ? (
-                            <Zap size={16} className="text-teal-300" />
-                          ) : (
-                            <FileCheck2 size={16} className="text-indigo-300" />
-                          )}
-                          <h3 className="text-sm font-black text-white">{ex.title}</h3>
-                        </div>
-                        <p className="text-xs text-slate-400">
-                          {ex.type === 'challenge60'
-                            ? 'تحدي سريع لمدة 60 ثانية'
-                            : `اختبار مؤقت (${ex.durationMinutes} دقيقة)`}
-                          {' · '}
-                          <span className="font-mono tabular-nums">{ex.questions.length}</span> أسئلة
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleStartExam(ex)}
-                        className="h-10 rounded-xl bg-gradient-to-l from-indigo-500 to-violet-500 hover:brightness-110 text-white text-xs font-black"
+                  {publishedExams.map(ex => {
+                    const completion = getExamCompletion(ex.id);
+                    return (
+                      <div
+                        key={ex.id}
+                        className={`bg-[#111B30]/90 border rounded-2xl p-5 flex flex-col justify-between gap-4 ${
+                          completion ? 'border-emerald-500/35' : 'border-slate-700/50'
+                        }`}
                       >
-                        {ex.type === 'challenge60' ? 'ابدأ تحدي الـ 60 ثانية' : 'ابدأ الاختبار الآن'}
-                      </button>
-                    </div>
-                  ))}
+                        <div className="space-y-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              {completion ? (
+                                <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
+                              ) : ex.type === 'challenge60' ? (
+                                <Zap size={16} className="text-teal-300 shrink-0" />
+                              ) : (
+                                <FileCheck2 size={16} className="text-indigo-300 shrink-0" />
+                              )}
+                              <h3 className="text-sm font-black text-white leading-snug break-words">{ex.title}</h3>
+                            </div>
+                          </div>
+                          <p className="text-xs text-slate-400">
+                            {ex.type === 'challenge60'
+                              ? 'تحدي سريع لمدة 60 ثانية'
+                              : `اختبار مؤقت (${ex.durationMinutes} دقيقة)`}
+                            {' · '}
+                            <span className="font-mono tabular-nums">{ex.questions.length}</span> أسئلة
+                          </p>
+                          {completion && (
+                            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-[11px] font-bold text-emerald-300 mt-1">
+                              <Award size={13} />
+                              <span>
+                                نتيجتك: {completion.score} من {completion.total} ({completion.pct}%)
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                        {completion ? (
+                          <button
+                            type="button"
+                            disabled
+                            className="h-10 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-xs font-black flex items-center justify-center gap-1.5 cursor-not-allowed"
+                          >
+                            <CheckCircle2 size={15} />
+                            <span>
+                              {ex.type === 'challenge60' ? 'تم إتمام التحدي' : 'تمت الإجابة على الاختبار'}
+                            </span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleStartExam(ex)}
+                            className="h-10 rounded-xl bg-gradient-to-l from-indigo-500 to-violet-500 hover:brightness-110 text-white text-xs font-black"
+                          >
+                            {ex.type === 'challenge60' ? 'ابدأ تحدي الـ 60 ثانية' : 'ابدأ الاختبار الآن'}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

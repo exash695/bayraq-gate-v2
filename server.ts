@@ -15756,11 +15756,12 @@ app.delete('/api/system_errors/:id', async (req, res) => {
       const cleanContent = String(content || '').trim();
 
       // Validate optional uploaded image (base64)
-      let validImagePart: { inlineData: { mimeType: string; data: string } } | null = null;
+      let validImageBlock: { type: 'image'; mime_type: string; data: string } | null = null;
       if (imageBase64 && typeof imageBase64 === 'string') {
-        const strippedBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '').trim();
+        const prefixMatch = imageBase64.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/i);
+        const strippedBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, '').trim();
         const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-        const normalizedMime = String(imageMimeType || 'image/jpeg').toLowerCase().trim();
+        const normalizedMime = String(prefixMatch?.[1] || imageMimeType || 'image/jpeg').toLowerCase().trim();
         const safeMime = normalizedMime === 'image/jpg' ? 'image/jpeg' : normalizedMime;
 
         if (!allowedMimes.includes(normalizedMime)) {
@@ -15779,16 +15780,15 @@ app.delete('/api/system_errors/:id', async (req, res) => {
         }
 
         if (strippedBase64.length > 50) {
-          validImagePart = {
-            inlineData: {
-              mimeType: safeMime,
-              data: strippedBase64
-            }
+          validImageBlock = {
+            type: 'image',
+            mime_type: safeMime,
+            data: strippedBase64
           };
         }
       }
 
-      if (!cleanTopic && !cleanContent && !validImagePart) {
+      if (!cleanTopic && !cleanContent && !validImageBlock) {
         return res.status(400).json({
           success: false,
           message: 'يرجى كتابة عنوان الدرس أو رفع صورة من الكتاب/الملزمة أولاً'
@@ -15802,111 +15802,155 @@ app.delete('/api/system_errors/:id', async (req, res) => {
         hard: 'متقدم وبمستوى الأسئلة الوزارية الإثرائية الصعبة'
       };
       const diffLabel = diffMap[String(difficulty)] || diffMap.medium;
-      const imageDirective = validImagePart
+      const imageDirective = validImageBlock
         ? `\nمهم جداً: تم إرفاق صورة من صفحة كتاب أو ملزمة أو ملاحظات الأستاذ. اقرأ جميع النصوص والتعاريف والقوانين والمعادلات والرسوم الموجودة في الصورة بدقة عالية واستخرج المحتوى المطلوب مباشرة من الصورة المرفقة.`
         : '';
 
       let prompt = '';
+      let responseSchema: any = undefined;
       if (mode === 'quiz') {
         prompt = `أنت خبير تربوي ومعد أسئلة وزارية للمناهج العراقية في مادة "${subject}" للمرحلة "${grade}".${imageDirective}
 قم بتوليد ${safeCount} أسئلة اختيار من متعدد احترافية ودقيقة علمياً حول الموضوع التالي:
 ${cleanTopic ? `العنوان: ${cleanTopic}` : 'العنوان: استخلص عنواناً مناسباً من محتوى الصورة المرفقة'}
 ${cleanContent ? `النص أو التفاصيل المرجعية:\n${cleanContent}` : ''}
 مستوى الصعوبة: ${diffLabel}.
-
-أعد الإجابة بصيغة JSON صالحة تماماً بدون أي نص إضافي خارج JSON، وفق هذا الهيكل:
-{
-  "examTitle": "عنوان مقترح للاختبار",
-  "questions": [
-    {
-      "question": "نص السؤال بوضوح ودقة علمية",
-      "options": ["الخيار الأول", "الخيار الثاني", "الخيار الثالث", "الخيار الرابع"],
-      "correctIndex": 0,
-      "explanation": "شرح مختصر ومفيد لسبب صحة الإجابة",
-      "difficulty": "medium"
-    }
-  ]
-}
 تأكد أن كل سؤال يحتوي على 4 خيارات بالضبط وأن correctIndex رقم صحيح بين 0 و 3.`;
+        responseSchema = {
+          type: 'object',
+          properties: {
+            examTitle: { type: 'string' },
+            questions: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  question: { type: 'string' },
+                  options: { type: 'array', items: { type: 'string' } },
+                  correctIndex: { type: 'integer' },
+                  explanation: { type: 'string' },
+                  difficulty: { type: 'string' }
+                },
+                required: ['question', 'options', 'correctIndex', 'explanation', 'difficulty']
+              }
+            }
+          },
+          required: ['examTitle', 'questions']
+        };
       } else if (mode === 'summary_flashcards') {
         prompt = `أنت مساعد أكاديمي متخصص في تبسيط المناهج العراقية لمادة "${subject}" (${grade}).${imageDirective}
-قم بتحويل المحتوى التالي إلى ملخص ذهبي مركّز وبطاقات مراجعة سريعة (Flashcards):
+قم بتحويل المحتوى التالي إلى ملخص ذهبي مركّز (6 نقاط) و 6 بطاقات مراجعة سريعة (Flashcards):
 ${cleanTopic ? `العنوان: ${cleanTopic}` : 'العنوان: استخلص عنوان الدرس من الصورة المرفقة'}
-${cleanContent ? `المحتوى المرجعي:\n${cleanContent}` : ''}
-
-أعد الإجابة بصيغة JSON صالحة تماماً وفق الهيكل التالي:
-{
-  "summaryPoints": [
-    "نقطة ملخص ذهبية واضحة ومباشرة...",
-    "..."
-  ],
-  "flashcards": [
-    {
-      "front": "سؤال أو مصطلح أو قانون مهم على وجه البطاقة",
-      "back": "الإجابة الدقيقة والمركزة على ظهر البطاقة"
-    }
-  ]
-}
-أنشئ 6 نقاط ملخص ذهبية و 6 بطاقات حفظ (Flashcards) احترافية ومفيدة للامتحان.`;
+${cleanContent ? `المحتوى المرجعي:\n${cleanContent}` : ''}`;
+        responseSchema = {
+          type: 'object',
+          properties: {
+            summaryPoints: { type: 'array', items: { type: 'string' } },
+            flashcards: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  front: { type: 'string' },
+                  back: { type: 'string' }
+                },
+                required: ['front', 'back']
+              }
+            }
+          },
+          required: ['summaryPoints', 'flashcards']
+        };
       } else if (mode === 'copywriter') {
         prompt = `أنت خبير تسويق وتصميم مناهج تعليمية لمنصات الدورات الإلكترونية العربية.${imageDirective}
-اكتب وصفاً احترافياً وجذاباً لدورة إلكترونية للأستاذ "${instructorName || 'المحاضر'}" في مادة "${subject}" للمرحلة "${grade}".
-${cleanTopic || cleanContent ? `محاور الدورة أو ملاحظات الأستاذ: ${cleanTopic} ${cleanContent ? `\n${cleanContent}` : ''}` : 'اعتمد على الفهرس أو المحتوى الظاهر في الصورة المرفقة لصياغة الوصف وخطة المحاضرات.'}
-
-أعد الإجابة بصيغة JSON صالحة تماماً وفق الهيكل التالي:
-{
-  "courseTitle": "عنوان جذاب ومهني للدورة",
-  "courseDescription": "وصف تسويقي وتعليمي واضح ومنسق في فقرتين يوضح قيمة الدورة للطالب",
-  "learningOutcomes": [
-    "مخرج تعليمي واضح سيتقنه الطالب بعد الدورة 1",
-    "مخرج تعليمي 2",
-    "مخرج تعليمي 3",
-    "مخرج تعليمي 4"
-  ],
-  "suggestedLectures": [
-    "عنوان المحاضرة 1 المقترحة",
-    "عنوان المحاضرة 2 المقترحة",
-    "عنوان المحاضرة 3 المقترحة",
-    "عنوان المحاضرة 4 المقترحة",
-    "عنوان المحاضرة 5 المقترحة"
-  ]
-}`;
+اكتب وصفاً احترافياً وجذاباً لدورة إلكترونية للأستاذ "${instructorName || 'المحاضر'}" في مادة "${subject}" للمرحلة "${grade}" مع 4 مخرجات تعليمية و 5 محاضرات مقترحة.
+${cleanTopic || cleanContent ? `محاور الدورة أو ملاحظات الأستاذ: ${cleanTopic} ${cleanContent ? `\n${cleanContent}` : ''}` : 'اعتمد على الفهرس أو المحتوى الظاهر في الصورة المرفقة لصياغة الوصف وخطة المحاضرات.'}`;
+        responseSchema = {
+          type: 'object',
+          properties: {
+            courseTitle: { type: 'string' },
+            courseDescription: { type: 'string' },
+            learningOutcomes: { type: 'array', items: { type: 'string' } },
+            suggestedLectures: { type: 'array', items: { type: 'string' } }
+          },
+          required: ['courseTitle', 'courseDescription', 'learningOutcomes', 'suggestedLectures']
+        };
       } else if (mode === 'challenge60') {
         prompt = `أنت مصمم تحديات تعليمية سريعة (تحدي الـ 60 ثانية) لمادة "${subject}" للمرحلة "${grade}" وفق المنهج العراقي.${imageDirective}
 قم بتوليد ${safeCount} أسئلة سريعة وذكية يمكن للطالب حل كل منها خلال 10-15 ثانية حول الموضوع التالي:
 ${cleanTopic ? `العنوان: ${cleanTopic}` : 'العنوان: استخلصه من الصورة المرفقة'}
 ${cleanContent ? `تفاصيل إضافية:\n${cleanContent}` : ''}
-
-أعد الإجابة بصيغة JSON صالحة تماماً وفق الهيكل التالي:
-{
-  "examTitle": "تحدي 60 ثانية: عنوان قصير حماسي",
-  "questions": [
-    {
-      "question": "سؤال قصير وسريع الفهم",
-      "options": ["خيار 1", "خيار 2", "خيار 3", "خيار 4"],
-      "correctIndex": 0,
-      "explanation": "توضيح سريع من سطر واحد",
-      "difficulty": "easy"
-    }
-  ]
-}
 تأكد أن كل سؤال يحتوي على 4 خيارات بالضبط وأن correctIndex بين 0 و 3.`;
+        responseSchema = {
+          type: 'object',
+          properties: {
+            examTitle: { type: 'string' },
+            questions: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  question: { type: 'string' },
+                  options: { type: 'array', items: { type: 'string' } },
+                  correctIndex: { type: 'integer' },
+                  explanation: { type: 'string' },
+                  difficulty: { type: 'string' }
+                },
+                required: ['question', 'options', 'correctIndex', 'explanation', 'difficulty']
+              }
+            }
+          },
+          required: ['examTitle', 'questions']
+        };
       }
 
       const client = getGeminiClient();
-      const contentsPayload = validImagePart
-        ? { parts: [validImagePart, { text: prompt }] }
+      const inputPayload: any = validImageBlock
+        ? [validImageBlock, { type: 'text', text: prompt }]
         : prompt;
 
-      const response = await client.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: contentsPayload,
-        config: {
-          responseMimeType: 'application/json'
+      let interaction: any = null;
+      let lastErr: any = null;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          interaction = await client.interactions.create({
+            model: 'gemini-helium',
+            input: inputPayload,
+            generation_config: {
+              thinking_level: 'low'
+            },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: responseSchema
+            },
+            store: false
+          });
+          lastErr = null;
+          break;
+        } catch (err: any) {
+          lastErr = err;
+          const status = Number(err?.status || err?.code || 0);
+          const msg = String(err?.message || '').toLowerCase();
+          const isTransient =
+            status === 429 ||
+            status === 500 ||
+            status === 502 ||
+            status === 503 ||
+            status === 504 ||
+            msg.includes('timeout') ||
+            msg.includes('network') ||
+            msg.includes('fetch failed') ||
+            msg.includes('overloaded');
+          console.warn(`[Academy AI Co-Pilot] Attempt ${attempt} failed (status=${status}):`, err?.message || err);
+          if (!isTransient || attempt === 2) break;
+          await new Promise(resolve => setTimeout(resolve, 800 * attempt));
         }
-      });
+      }
 
-      const rawText = (response.text || '').trim();
+      if (lastErr) {
+        throw lastErr;
+      }
+
+      const rawText = (interaction?.output_text || '').trim();
       if (!rawText) {
         return res.status(502).json({
           success: false,
@@ -15938,13 +15982,23 @@ ${cleanContent ? `تفاصيل إضافية:\n${cleanContent}` : ''}
       });
     } catch (error: any) {
       console.error('[Academy AI Co-Pilot Error]:', error?.message || error);
-      const status = error?.status === 429 ? 429 : 500;
-      return res.status(status).json({
+      const rawStatus = Number(error?.status || error?.code || 500);
+      const msg = String(error?.message || '').toLowerCase();
+      if (rawStatus === 429 || msg.includes('resource_exhausted') || msg.includes('quota')) {
+        return res.status(429).json({
+          success: false,
+          message: 'تم تجاوز حد الطلبات المؤقت للذكاء الاصطناعي، يرجى الانتظار لحظات ثم المحاولة مجدداً'
+        });
+      }
+      if (rawStatus === 403 || msg.includes('api_key_invalid') || msg.includes('permission_denied') || msg.includes('gemini_api_key')) {
+        return res.status(503).json({
+          success: false,
+          message: 'مفتاح خدمة الذكاء الاصطناعي غير صالح أو غير مفعّل في إعدادات الخادم'
+        });
+      }
+      return res.status(500).json({
         success: false,
-        message:
-          status === 429
-            ? 'تم تجاوز حد الطلبات المؤقت للذكاء الاصطناعي، يرجى الانتظار لحظات ثم المحاولة مجدداً'
-            : 'حدث خطأ أثناء الاتصال بخدمة الذكاء الاصطناعي، يرجى المحاولة مرة أخرى'
+        message: 'حدث خطأ أثناء الاتصال بخدمة الذكاء الاصطناعي، يرجى المحاولة مرة أخرى'
       });
     }
   });

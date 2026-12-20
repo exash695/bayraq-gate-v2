@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { sounds } from "../../lib/sounds";
 import {
   collection,
@@ -25,14 +25,17 @@ import {
   FileText,
   FileUp,
   FolderOpen,
+  HelpCircle,
   Image as ImageIcon,
   Layers,
   Lock,
+  MessageSquare,
   Play,
   Plus,
   RefreshCw,
   Save,
   Sparkles,
+  Target,
   Trash2,
   Unlock,
   Upload,

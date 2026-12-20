@@ -9,6 +9,7 @@ import {
   getDocs,
   doc,
   setDoc,
+  deleteDoc,
   increment,
   updateDoc,
   arrayUnion,
@@ -55,10 +56,14 @@ import {
   Bot,
   AlertCircle,
   Upload,
+  ClipboardCheck,
+  XCircle,
 } from "lucide-react";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { BerqCharacter } from "../BerqCharacterManager";
 import { safeStorage } from '../../lib/storage';
+import { OUTSTANDING_BADGES } from "../../utils/studentUtils";
+import { copyToClipboard } from "../../utils/clipboard";
 import { RevealBlock, RenderTextWithTags } from "./RevealBlock";
 import { VideoComments } from "./VideoComments";
 import { PostCommentsSection } from "./PostCommentsSection";
@@ -67,6 +72,7 @@ import {
   generateQuestionsForDocument,
   formatLectureDescription,
   downloadDocumentFile,
+  getSanitizedVideoUrl,
 } from "./utils";
 import { useSchoolPlatform } from "./SchoolPlatformContext";
 

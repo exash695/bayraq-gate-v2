@@ -1,4 +1,6 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useEffect, useMemo } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { auth } from "../../lib/firebase";
 import {
   computeExcellencePoints,
   computeAcademicIdentity,
@@ -28,6 +30,13 @@ import {
   Target,
   Activity,
   X,
+  Camera,
+  LayoutGrid,
+  Pin,
+  MoreHorizontal,
+  Trash2,
+  MessageCircle,
+  Heart,
 } from "lucide-react";
 import { BerqCharacter } from "../BerqCharacterManager";
 import { RenderTextWithTags } from "./RevealBlock";

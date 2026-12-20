@@ -2,14 +2,17 @@ import React, { useState, useEffect, useRef, useMemo, Suspense } from "react";
 import { motion, AnimatePresence } from 'motion/react';
 import {
   addDoc,
+  auth,
   collection,
   db,
   doc,
   increment,
   serverTimestamp,
+  setDoc,
   updateDoc,
 } from "../../lib/firebase";
 import {
+  Activity,
   ArrowRight,
   Award,
   Camera,
@@ -17,6 +20,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Edit2,
   FileText,
   Hand as HandIcon,
   HelpCircle,
@@ -30,6 +34,7 @@ import {
   Play,
   Radio,
   Send,
+  ShieldAlert,
   ThumbsUp,
   User,
   Users,
@@ -41,6 +46,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { getSanitizedVideoUrl } from "./utils";
+import type { HandRaiseRequest, LiveQuestion } from "./types";
 import { useSchoolPlatform } from "./SchoolPlatformContext";
 
 import { lazyWithRetry } from "../../utils/lazyWithRetry";

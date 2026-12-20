@@ -290,6 +290,7 @@ export default function App() {
   const [bypassMaintenance, setBypassMaintenance] = useState(false);
   const [dismissedOptionalUpdate, setDismissedOptionalUpdate] = useState(false);
   const [dismissedNewVersionNotice, setDismissedNewVersionNotice] = useState(false);
+  const [academyStudentPreview, setAcademyStudentPreview] = useState(false);
   const [verifyReceiptId, setVerifyReceiptId] = useState<string | null>(null);
   const [showPrivacyPublic, setShowPrivacyPublic] = useState(() => {
     try {
@@ -2786,13 +2787,12 @@ export default function App() {
              (userProfile?.schoolName && userProfile?.schoolName !== "أكاديمية بيرق الرقمية" ? userProfile.schoolName : "") ||
              (isRealSchoolId(activeTargetSchoolId) ? getOfficialSchoolName(activeTargetSchoolId) : ""));
 
-        if (!isSchoolVerified) {
-          const isAcademy =
-            selectedSchoolId === "general" || selectedSchoolId === "academy";
+        const isAcademy =
+          selectedSchoolId === "general" || selectedSchoolId === "academy";
 
-          const handleAccessVerify = async (code: string, isParent: boolean) => {
-            setIsVerifying(true);
-            try {
+        const handleAccessVerify = async (code: string, isParent: boolean) => {
+          setIsVerifying(true);
+          try {
               const user = await customAuth.loginWithCode(
                 code,
                 selectedSchoolId || undefined,
@@ -2865,6 +2865,7 @@ export default function App() {
                   specialization: detectedSpecialization || "المنهج الوزاري",
                   grade: (user as any).grade || "السادس العلمي",
                   classes: (user as any).classes || [],
+                  bio: (user as any).bio || "",
                   role: "teacher",
                 };
                 setLoggedInTeacher(teacherObj);
@@ -3163,6 +3164,7 @@ export default function App() {
             }
           };
 
+        if (!isSchoolVerified) {
           if (bannedCode) {
             return (
               <div className="fixed inset-0 bg-[#050A18] flex flex-col items-center justify-center p-6 text-center z-[110]" dir="rtl">
@@ -3194,31 +3196,31 @@ export default function App() {
 
           if (isAcademy) {
             return (
-              <div className="fixed inset-0 bg-[#050A18] flex flex-col items-center justify-center p-6 text-center z-[110]" dir="rtl">
-                <div className="max-w-sm w-full bg-[#0f1424] border border-amber-500/35 rounded-3xl p-8 flex flex-col items-center gap-4 shadow-[0_0_50px_rgba(245,158,11,0.2)]">
-                  <div className="w-20 h-20 bg-amber-500/15 border border-amber-500/30 rounded-full flex items-center justify-center text-amber-400 shadow-[0_0_30px_rgba(245,158,11,0.25)]">
-                    <LockIcon size={36} />
-                  </div>
-                  <h2 className="text-2xl font-black text-white">أكاديمية بيرق الرقمية</h2>
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-black">
-                    🔒 مقفلة حالياً • قريباً
-                  </span>
-                  <p className="text-white/70 text-sm leading-relaxed">
-                    أكاديمية بيرق الرقمية مقفلة حالياً وتحت التجهيز، سيتم فتحها وإطلاق الدورات الرقمية قريباً بإذن الله.
-                  </p>
-                  <button
-                    onClick={() => {
-                      setActiveSection("mayadeen");
-                      setSelectedSchoolId(null);
-                      safeStorage.removeItem("s6_selectedSchoolId");
-                      safeStorage.removeItem("s6_preferred_school");
-                    }}
-                    className="mt-2 w-full py-3.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black rounded-xl font-black transition-all active:scale-95"
-                  >
-                    العودة إلى الميادين
-                  </button>
-                </div>
-              </div>
+              <BayraqAcademyHub
+                onVerify={handleAccessVerify}
+                onBack={() => {
+                  setActiveSection("mayadeen");
+                  setSelectedSchoolId(null);
+                  safeStorage.removeItem("s6_selectedSchoolId");
+                  safeStorage.removeItem("s6_preferred_school");
+                }}
+                isVerifying={isVerifying}
+                isStudentAuthenticated={Boolean(verifiedStudentInfo || loggedInTeacher)}
+                studentInfo={verifiedStudentInfo || loggedInTeacher}
+                onLogout={() => {
+                  clearPrimaryUserSession();
+                  setVerifiedStudentInfo(null);
+                  setLoggedInTeacher(null);
+                  setIsSchoolVerified(false);
+                  setSelectedSchoolId(null);
+                  safeStorage.setItem("s6_isSchoolVerified", "false");
+                  safeStorage.removeItem("s6_cached_teacher_data");
+                  safeStorage.removeItem("s6_verified_student_info");
+                  safeStorage.removeItem("bayraq_cached_user_profile");
+                  safeStorage.removeItem("s6_portalType");
+                  safeStorage.removeItem("bayraq_user_role");
+                }}
+              />
             );
           }
 
@@ -3364,35 +3366,89 @@ export default function App() {
             verifiedStudentInfo?.schoolId === "academy" ||
             String(verifiedStudentInfo?.code || "").toUpperCase().startsWith("ACAD-"));
 
-        if (isAcademyInstructor || isAcademyStudent) {
+        if (isAcademyInstructor) {
+          if (academyStudentPreview) {
+            return (
+              <ModularErrorBoundary
+                componentName="معاينة واجهة الأكاديمية"
+                fallbackTitle="تعذر تحميل المعاينة مؤقتاً"
+                fallbackSubtitle="تمت حماية بياناتك. يمكنك العودة لاستوديو الأستاذ مباشرة."
+                onReset={() => setAcademyStudentPreview(false)}
+              >
+                <BayraqAcademyHub
+                  onVerify={handleAccessVerify}
+                  onBack={() => setAcademyStudentPreview(false)}
+                  isVerifying={isVerifying}
+                  isStudentAuthenticated={false}
+                  studentInfo={null}
+                  onLogout={() => setAcademyStudentPreview(false)}
+                />
+              </ModularErrorBoundary>
+            );
+          }
           return (
-            <div className="fixed inset-0 bg-[#050A18] flex flex-col items-center justify-center p-6 text-center z-[110]" dir="rtl">
-              <div className="max-w-sm w-full bg-[#0f1424] border border-amber-500/35 rounded-3xl p-8 flex flex-col items-center gap-4 shadow-[0_0_50px_rgba(245,158,11,0.2)]">
-                <div className="w-20 h-20 bg-amber-500/15 border border-amber-500/30 rounded-full flex items-center justify-center text-amber-400 shadow-[0_0_30px_rgba(245,158,11,0.25)]">
-                  <LockIcon size={36} />
-                </div>
-                <h2 className="text-2xl font-black text-white">أكاديمية بيرق الرقمية</h2>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-black">
-                  🔒 مقفلة حالياً • قريباً
-                </span>
-                <p className="text-white/70 text-sm leading-relaxed">
-                  تم إغلاق أكاديمية بيرق الرقمية مؤقتاً لأغراض التجهيز. يرجى العودة إلى الميادين.
-                </p>
-                <button
-                  onClick={() => {
-                    setIsSchoolVerified(false);
-                    setSelectedSchoolId(null);
-                    safeStorage.setItem("s6_isSchoolVerified", "false");
-                    safeStorage.removeItem("s6_selectedSchoolId");
-                    safeStorage.removeItem("s6_preferred_school");
-                    setActiveSection("mayadeen");
-                  }}
-                  className="mt-2 w-full py-3.5 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-black rounded-xl font-black transition-all active:scale-95"
-                >
-                  العودة إلى الميادين
-                </button>
-              </div>
-            </div>
+            <ModularErrorBoundary
+              componentName="استوديو أستاذ الأكاديمية"
+              fallbackTitle="تعذر تحميل استوديو الأستاذ مؤقتاً"
+              fallbackSubtitle="تمت حماية بياناتك وعزل الخطأ. يمكنك إعادة المحاولة أو العودة للميادين."
+              onReset={() => setActiveSection("mayadeen")}
+            >
+              <AcademyInstructorDashboard
+                teacher={loggedInTeacher}
+                onBack={() => {
+                  setActiveSection("mayadeen");
+                }}
+                onPreviewAsStudent={() => setAcademyStudentPreview(true)}
+                onLogout={() => {
+                  setAcademyStudentPreview(false);
+                  clearPrimaryUserSession();
+                  setVerifiedStudentInfo(null);
+                  setLoggedInTeacher(null);
+                  setIsSchoolVerified(false);
+                  setPortalType("student");
+                  setSelectedSchoolId("general");
+                  safeStorage.setItem("s6_isSchoolVerified", "false");
+                  safeStorage.setItem("s6_selectedSchoolId", "general");
+                  safeStorage.removeItem("s6_cached_teacher_data");
+                  safeStorage.removeItem("s6_verified_student_info");
+                  safeStorage.removeItem("bayraq_cached_user_profile");
+                  safeStorage.removeItem("s6_portalType");
+                  safeStorage.removeItem("bayraq_user_role");
+                }}
+              />
+            </ModularErrorBoundary>
+          );
+        }
+
+        if (isAcademyStudent) {
+          return (
+            <BayraqAcademyHub
+              onVerify={handleAccessVerify}
+              onBack={() => {
+                setIsSchoolVerified(false);
+                setSelectedSchoolId(null);
+                safeStorage.setItem("s6_isSchoolVerified", "false");
+                safeStorage.removeItem("s6_selectedSchoolId");
+                safeStorage.removeItem("s6_preferred_school");
+                setActiveSection("mayadeen");
+              }}
+              isVerifying={isVerifying}
+              isStudentAuthenticated={Boolean(verifiedStudentInfo)}
+              studentInfo={verifiedStudentInfo}
+              onLogout={() => {
+                clearPrimaryUserSession();
+                setVerifiedStudentInfo(null);
+                setLoggedInTeacher(null);
+                setIsSchoolVerified(false);
+                setSelectedSchoolId(null);
+                safeStorage.setItem("s6_isSchoolVerified", "false");
+                safeStorage.removeItem("s6_cached_teacher_data");
+                safeStorage.removeItem("s6_verified_student_info");
+                safeStorage.removeItem("bayraq_cached_user_profile");
+                safeStorage.removeItem("s6_portalType");
+                safeStorage.removeItem("bayraq_user_role");
+              }}
+            />
           );
         }
 

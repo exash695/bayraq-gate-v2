@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { motion, AnimatePresence } from 'motion/react';
 import {
   addDoc,
@@ -8,10 +8,12 @@ import {
   getDocs,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
   where,
 } from "../../lib/firebase";
 import {
+  Activity,
   AlertCircle,
   BookOpen,
   Bot,
@@ -24,11 +26,14 @@ import {
   Eye,
   FileText,
   FileUp,
+  Info,
   Layers,
   Lock,
   Plus,
   RefreshCw,
   Save,
+  Share2,
+  ShieldAlert,
   Sparkles,
   Terminal,
   Trash2,
@@ -39,6 +44,8 @@ import {
 } from "lucide-react";
 import { TransformerLogsViewer } from "../TransformerLogsViewer";
 import { processPdfInForeground, parseLiteralTextToBlocks } from "../../utils/pdfProcessor";
+import { safeStorage } from "../../lib/storage";
+import { sanitizeForFirestore } from "./utils";
 import { useSchoolPlatform } from "./SchoolPlatformContext";
 
 export const TeacherControlContentTab: React.FC = () => {

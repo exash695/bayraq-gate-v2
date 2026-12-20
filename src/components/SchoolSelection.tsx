@@ -590,14 +590,6 @@ export const SchoolSelection: React.FC<SchoolSelectionProps> = ({
       });
       return;
     }
-    if (isAcademySchool(school)) {
-      setBlockedSchoolNotice({
-        name: school.name,
-        type: 'coming_soon',
-        message: 'أكاديمية بيرق الرقمية مقفلة حالياً وتحت التجهيز، سيتم فتحها وإطلاق الدورات الرقمية قريباً بإذن الله.'
-      });
-      return;
-    }
     handleSchoolClick(school.id);
   };
 

@@ -1,10 +1,16 @@
-import React from "react";
+import React, { useState, useEffect, useMemo } from "react";
+import { motion } from "motion/react";
+import { db, doc, setDoc } from "../../lib/firebase";
 import {
+  Award,
   BookOpen,
+  Calendar,
   ChevronLeft,
   ChevronRight,
   MonitorPlay,
   Presentation,
+  Radio,
+  Search,
   Tv,
   Video,
   Sparkles,

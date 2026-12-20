@@ -52,9 +52,18 @@ import {
   Eye,
   MonitorPlay,
   ArrowRight,
+  BookOpenText,
+  Calendar,
+  Database,
+  Edit2,
+  Filter,
+  HelpCircle,
+  Scan,
+  Trash2,
 } from "lucide-react";
 import { BerqCharacter } from "../BerqCharacterManager";
 import { safeStorage } from '../../lib/storage';
+import { copyToClipboard } from "../../utils/clipboard";
 import { formatLectureDescription, downloadDocumentFile } from "./utils";
 import { useSchoolPlatform } from "./SchoolPlatformContext";
 

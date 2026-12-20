@@ -1,12 +1,18 @@
 import React, { useState, useEffect, useRef, useMemo, Suspense } from "react";
 import { motion, AnimatePresence } from 'motion/react';
 import {
+  addDoc,
+  collection,
   doc,
   deleteDoc,
+  getDocs,
+  serverTimestamp,
+  setDoc,
   updateDoc,
   db,
 } from "../../lib/firebase";
 import {
+  Activity,
   ArrowRight,
   Award,
   Camera,
@@ -30,6 +36,7 @@ import {
   Mic,
   MicOff,
   MonitorPlay,
+  Palette,
   PenTool,
   Pin,
   Play,
@@ -37,6 +44,7 @@ import {
   Radio,
   RefreshCw,
   Send,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
@@ -47,7 +55,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { safeStorage } from '../../lib/storage';
+import { safeStorage, safeSessionStorage } from '../../lib/storage';
 import { useSchoolPlatform } from "./SchoolPlatformContext";
 
 const LazyPdfDocumentView = React.lazy(() => import("./LazyPdfViewer"));

@@ -258,6 +258,28 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
   const [draftExplanation, setDraftExplanation] = useState('');
   const [inspectExamId, setInspectExamId] = useState<string | null>(null);
 
+  // Edit Exam / Challenge Modal state
+  const [editingExam, setEditingExam] = useState<AcademyExam | null>(null);
+
+  // Edit Lecture Summary & Flashcards Modal state
+  const [editingSummaryTarget, setEditingSummaryTarget] = useState<{
+    chapterId: string;
+    lectureId: string;
+    lectureTitle: string;
+    summaryPoints: string[];
+    flashcards: AcademyFlashcard[];
+  } | null>(null);
+
+  // Seen Q&A badge snapshot (clears immediately when teacher opens live_qa tab)
+  const seenQaStorageKey = `bayraq_acad_teacher_seen_qa_${instructorId}`;
+  const [seenQaCount, setSeenQaCount] = useState<number>(() => {
+    try {
+      return Number(localStorage.getItem(seenQaStorageKey) || 0) || 0;
+    } catch {
+      return 0;
+    }
+  });
+
   // Live Sessions & Q&A state
   const [liveTitle, setLiveTitle] = useState('');
   const [liveChapterTag, setLiveChapterTag] = useState('');
@@ -474,7 +496,10 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
   }, [courseDoc.chapters]);
 
   const freeLecturesCount = useMemo(
-    () => allLectures.filter(item => item.lecture.isFreePreview).length,
+    () =>
+      allLectures.filter(
+        item => Boolean(item.lecture.isFreePreview && item.lecture.id && (item.lecture.videoId || item.lecture.youtubeUrl))
+      ).length,
     [allLectures]
   );
 
@@ -482,6 +507,18 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
     () => courseDoc.qaItems.filter(q => !q.answer || !q.answer.trim()).length,
     [courseDoc.qaItems]
   );
+
+  useEffect(() => {
+    if (activeTab === 'live_qa') {
+      setSeenQaCount(prev => {
+        if (prev === unansweredQaCount) return prev;
+        try {
+          localStorage.setItem(seenQaStorageKey, String(unansweredQaCount));
+        } catch {}
+        return unansweredQaCount;
+      });
+    }
+  }, [activeTab, unansweredQaCount, seenQaStorageKey]);
 
   const activatedStudentCodes = useMemo(
     () => studentCodes.filter(c => Boolean(c.used)),
@@ -781,9 +818,19 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
           imageMimeType: aiImage?.mimeType || undefined,
         }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.message || 'تعذر توليد المحتوى من الذكاء الاصطناعي');
+      const rawText = await res.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        throw new Error(
+          res.status === 413
+            ? 'حجم الصورة كبير جداً، يرجى اختيار صورة أصغر'
+            : 'استجابة غير صالحة من الخادم، يرجى المحاولة مرة أخرى'
+        );
+      }
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.message || 'تعذر توليد المحتوى من الذكاء الاصطناعي');
       }
       setAiResult(data.result);
     } catch (err: any) {
@@ -818,9 +865,19 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
           imageMimeType: examAiImage?.mimeType || undefined,
         }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.message || 'تعذر تحليل الصورة وتوليد الأسئلة');
+      const rawText = await res.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        throw new Error(
+          res.status === 413
+            ? 'حجم الصورة كبير جداً، يرجى اختيار صورة أصغر'
+            : 'استجابة غير صالحة من الخادم، يرجى المحاولة مرة أخرى'
+        );
+      }
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.message || 'تعذر تحليل الصورة وتوليد الأسئلة');
       }
       setExamAiResult(data.result);
     } catch (err: any) {
@@ -926,6 +983,12 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
       { ...courseDoc, chapters: updatedChapters },
       'تم إرفاق الملخص الذهبي وبطاقات الحفظ بالمحاضرة بنجاح'
     );
+    // Clear the attached summary preview so the green button and summary disappear cleanly
+    setAiResult(null);
+    setTargetLectureForAi('');
+    setAiTopic('');
+    setAiContent('');
+    setAiImage(null);
   };
 
   const handleApplyAiCopywriter = async () => {
@@ -995,6 +1058,79 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
     await persistCourseDoc(
       { ...courseDoc, exams: courseDoc.exams.filter(ex => ex.id !== examId) },
       'تم حذف الاختبار'
+    );
+  };
+
+  const handleSaveEditedExam = async () => {
+    if (!editingExam) return;
+    if (!editingExam.title.trim()) {
+      showToast('error', 'يرجى إدخال عنوان الاختبار أو التحدي');
+      return;
+    }
+    const validQuestions = editingExam.questions.filter(
+      q => q.question.trim() && q.options.some(o => o.trim())
+    );
+    if (validQuestions.length === 0) {
+      showToast('error', 'يجب أن يحتوي الاختبار على سؤال واحد على الأقل');
+      return;
+    }
+    const normalized: AcademyExam = {
+      ...editingExam,
+      title: editingExam.title.trim(),
+      durationMinutes: editingExam.type === 'challenge60' ? 1 : Math.max(1, Number(editingExam.durationMinutes) || 10),
+      questions: validQuestions.map(q => ({
+        ...q,
+        question: q.question.trim(),
+        options: q.options.map(o => o.trim()),
+        explanation: q.explanation?.trim() || undefined,
+      })),
+    };
+    const nextExams = courseDoc.exams.map(ex => (ex.id === normalized.id ? normalized : ex));
+    setEditingExam(null);
+    await persistCourseDoc({ ...courseDoc, exams: nextExams }, 'تم حفظ تعديلات الاختبار بنجاح');
+  };
+
+  const openEditSummaryModal = (chapterId: string, lec: AcademyLecture) => {
+    setEditingSummaryTarget({
+      chapterId,
+      lectureId: lec.id,
+      lectureTitle: lec.title,
+      summaryPoints: Array.isArray(lec.summaryPoints) ? [...lec.summaryPoints] : [],
+      flashcards: Array.isArray(lec.flashcards) ? lec.flashcards.map(fc => ({ ...fc })) : [],
+    });
+  };
+
+  const handleSaveEditedSummary = async () => {
+    if (!editingSummaryTarget) return;
+    const cleanedPoints = editingSummaryTarget.summaryPoints.map(p => p.trim()).filter(Boolean);
+    const cleanedCards = editingSummaryTarget.flashcards
+      .map((fc, idx) => ({
+        id: fc.id || `fc_${Date.now()}_${idx}`,
+        front: fc.front.trim(),
+        back: fc.back.trim(),
+      }))
+      .filter(fc => fc.front || fc.back);
+
+    const updatedChapters = courseDoc.chapters.map(ch =>
+      ch.id !== editingSummaryTarget.chapterId
+        ? ch
+        : {
+            ...ch,
+            lectures: ch.lectures.map(l =>
+              l.id === editingSummaryTarget.lectureId
+                ? {
+                    ...l,
+                    summaryPoints: cleanedPoints,
+                    flashcards: cleanedCards,
+                  }
+                : l
+            ),
+          }
+    );
+    setEditingSummaryTarget(null);
+    await persistCourseDoc(
+      { ...courseDoc, chapters: updatedChapters },
+      'تم تحديث الملخص الذهبي وبطاقات الحفظ بنجاح'
     );
   };
 
@@ -1086,7 +1222,11 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
     );
   };
 
-  // Bottom Navigation Sections (Wallet conditionally shown per Developer Dashboard setting)
+  const unreadQaBadge =
+    activeTab !== 'live_qa' && unansweredQaCount > seenQaCount
+      ? unansweredQaCount - seenQaCount
+      : undefined;
+
   const bottomNavItems = useMemo(() => {
     const items: {
       id: StudioTab;
@@ -1103,7 +1243,7 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
         label: 'البث',
         icon: Radio,
         accent: 'rose',
-        badge: unansweredQaCount > 0 ? unansweredQaCount : undefined,
+        badge: unreadQaBadge,
       },
       { id: 'students', label: 'الطلاب', icon: Users, accent: 'sky' },
     ];
@@ -1111,7 +1251,7 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
       items.push({ id: 'wallet', label: 'المحفظة', icon: Wallet, accent: 'emerald' });
     }
     return items;
-  }, [academySettings.showWalletTab, unansweredQaCount]);
+  }, [academySettings.showWalletTab, unreadQaBadge]);
 
   const filteredStudentCodes = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
@@ -1151,40 +1291,40 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
         <div className="absolute bottom-0 right-0 w-[360px] h-[280px] rounded-full bg-cyan-500/5 blur-[120px]" />
       </div>
 
-      {/* Ultra-Clean Top App Bar */}
-      <header className="sticky top-0 z-30 bg-[#0B1224]/90 backdrop-blur-xl border-b border-slate-800/80 px-4 sm:px-6 py-3">
-        <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+      {/* Refined Top App Bar — Full Title Always Visible */}
+      <header className="sticky top-0 z-30 bg-gradient-to-l from-[#0C1730]/96 via-[#0B1224]/95 to-[#0E1A33]/96 backdrop-blur-xl border-b border-teal-400/20 shadow-[0_8px_32px_rgba(2,6,23,0.48)] px-3.5 sm:px-6 py-3">
+        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={onBack}
               title="الرجوع"
-              className="w-9 h-9 rounded-xl bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700/60 text-slate-200 flex items-center justify-center shrink-0 transition-colors"
+              className="w-9 h-9 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/60 text-slate-200 flex items-center justify-center shrink-0 transition-colors mt-0.5 sm:mt-0"
             >
               <ArrowRight size={17} />
             </button>
 
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-teal-400/20 to-indigo-500/20 border border-teal-400/30 text-teal-300 flex items-center justify-center shrink-0">
-              <GraduationCap size={19} />
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-teal-400/25 via-cyan-500/15 to-indigo-500/25 border border-teal-400/35 text-teal-300 flex items-center justify-center shrink-0 shadow-[0_0_20px_rgba(45,212,191,0.14)] mt-0.5 sm:mt-0">
+              <GraduationCap size={20} />
             </div>
 
-            <div className="min-w-0">
-              <p className="text-sm font-black text-white truncate leading-tight">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm sm:text-base font-black text-white leading-snug break-words">
                 {courseDoc.instructorName}
               </p>
-              <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                {courseDoc.subject} · {courseDoc.grade}
+              <p className="text-[11px] font-medium text-teal-300/85 leading-snug break-words mt-0.5">
+                {courseDoc.courseTitle || `${courseDoc.subject} · ${courseDoc.grade}`}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center justify-end gap-2 shrink-0">
             {onPreviewAsStudent && (
               <button
                 type="button"
                 onClick={onPreviewAsStudent}
                 title="معاينة واجهة الأكاديمية"
-                className="hidden sm:flex h-9 px-3 rounded-xl bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700/60 text-slate-200 text-xs font-bold items-center gap-1.5 whitespace-nowrap transition-colors"
+                className="flex h-9 px-3 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 border border-teal-400/30 text-teal-200 text-xs font-bold items-center gap-1.5 whitespace-nowrap transition-colors"
               >
                 <Eye size={14} className="text-teal-300" />
                 <span>معاينة</span>
@@ -1196,7 +1336,7 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
               onClick={loadStudioData}
               disabled={isLoading || isSaving}
               title="تحديث البيانات"
-              className="w-9 h-9 rounded-xl bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700/60 text-slate-200 flex items-center justify-center transition-colors"
+              className="w-9 h-9 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 border border-slate-700/60 text-slate-200 flex items-center justify-center transition-colors shrink-0"
             >
               <RefreshCw size={15} className={isLoading || isSaving ? 'animate-spin text-teal-300' : ''} />
             </button>
@@ -1205,10 +1345,10 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
               type="button"
               onClick={onLogout}
               title="تسجيل الخروج"
-              className="h-9 px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-colors"
+              className="h-9 px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap transition-colors shrink-0"
             >
               <LogOut size={14} />
-              <span className="hidden sm:inline">خروج</span>
+              <span>خروج</span>
             </button>
           </div>
         </div>
@@ -1596,7 +1736,18 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
 
                                     <button
                                       type="button"
+                                      onClick={() => openEditSummaryModal(chapter.id, lec)}
+                                      title="تعديل الملخص والبطاقات"
+                                      className="h-8 px-2.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-xs font-bold text-indigo-200 flex items-center gap-1 whitespace-nowrap"
+                                    >
+                                      <Sparkles size={12} className="text-indigo-300" />
+                                      <span>الملخص</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
                                       onClick={() => openEditLectureModal(chapter.id, lec)}
+                                      title="تعديل بيانات المحاضرة"
                                       className="w-8 h-8 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 flex items-center justify-center"
                                     >
                                       <Edit3 size={13} />
@@ -1605,6 +1756,7 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => handleDeleteLecture(chapter.id, lec.id)}
+                                      title="حذف المحاضرة"
                                       className="w-8 h-8 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 flex items-center justify-center"
                                     >
                                       <Trash2 size={13} />
@@ -2321,13 +2473,27 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
                           </p>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center gap-2 shrink-0 flex-wrap">
                           <button
                             type="button"
                             onClick={() => setInspectExamId(isOpen ? null : ex.id)}
                             className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 whitespace-nowrap"
                           >
                             {isOpen ? 'إخفاء' : 'الأسئلة'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingExam({
+                                ...ex,
+                                questions: ex.questions.map(q => ({ ...q, options: [...q.options] })),
+                              })
+                            }
+                            title="تعديل الاختبار أو التحدي"
+                            className="h-8 px-2.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-indigo-200 text-xs font-bold flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <Edit3 size={13} />
+                            <span>تعديل</span>
                           </button>
                           <button
                             type="button"
@@ -2343,6 +2509,7 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
                           <button
                             type="button"
                             onClick={() => handleDeleteExam(ex.id)}
+                            title="حذف"
                             className="w-8 h-8 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 flex items-center justify-center"
                           >
                             <Trash2 size={14} />
@@ -2453,20 +2620,48 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
                   className="w-full h-10 px-3.5 rounded-xl bg-[#0A1122] border border-slate-700/70 text-xs text-white outline-none focus:border-rose-400"
                 />
                 <div className="grid grid-cols-2 gap-2.5">
-                  <input
-                    type="date"
-                    required
-                    value={liveDate}
-                    onChange={e => setLiveDate(e.target.value)}
-                    className="w-full h-10 px-3 rounded-xl bg-[#0A1122] border border-slate-700/70 text-xs text-white outline-none"
-                  />
-                  <input
-                    type="time"
-                    required
-                    value={liveTime}
-                    onChange={e => setLiveTime(e.target.value)}
-                    className="w-full h-10 px-3 rounded-xl bg-[#0A1122] border border-slate-700/70 text-xs text-white outline-none"
-                  />
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-bold text-slate-400 pr-1">التاريخ</label>
+                    <div className="relative">
+                      <input
+                        type="date"
+                        required
+                        dir="ltr"
+                        lang="en"
+                        value={liveDate}
+                        onChange={e => setLiveDate(e.target.value)}
+                        className={`w-full h-10 px-3 rounded-xl bg-[#0A1122] border border-slate-700/70 text-xs font-mono outline-none focus:border-rose-400 ${
+                          liveDate ? 'text-white' : 'text-transparent'
+                        }`}
+                      />
+                      {!liveDate && (
+                        <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-slate-400 font-bold">
+                          اختر التاريخ
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-[10px] font-bold text-slate-400 pr-1">الوقت</label>
+                    <div className="relative">
+                      <input
+                        type="time"
+                        required
+                        dir="ltr"
+                        lang="en"
+                        value={liveTime}
+                        onChange={e => setLiveTime(e.target.value)}
+                        className={`w-full h-10 px-3 rounded-xl bg-[#0A1122] border border-slate-700/70 text-xs font-mono outline-none focus:border-rose-400 ${
+                          liveTime ? 'text-white' : 'text-transparent'
+                        }`}
+                      />
+                      {!liveTime && (
+                        <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-slate-400 font-bold">
+                          اختر الوقت
+                        </span>
+                      )}
+                    </div>
+                  </div>
                 </div>
                 <input
                   type="text"
@@ -3406,6 +3601,348 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
                   </div>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* EDIT EXAM / CHALLENGE MODAL                                    */}
+      {/* ============================================================== */}
+      {editingExam && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-sm" dir="rtl">
+          <div className="w-full max-w-3xl bg-[#111B30] border border-indigo-400/35 rounded-3xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="p-4 border-b border-slate-700/60 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm sm:text-base font-black text-white">
+                  تعديل {editingExam.type === 'challenge60' ? 'تحدي الـ 60 ثانية' : 'الاختبار'}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  عدّل العنوان، المدة، أو الأسئلة والخيارات ثم اضغط حفظ التعديلات
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingExam(null)}
+                className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-300 shrink-0"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-4 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input
+                  type="text"
+                  value={editingExam.title}
+                  onChange={e => setEditingExam({ ...editingExam, title: e.target.value })}
+                  placeholder="عنوان الاختبار"
+                  className="sm:col-span-2 h-10 px-3.5 rounded-xl bg-[#0A1122] border border-slate-700/70 text-xs text-white outline-none focus:border-indigo-400"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={120}
+                  dir="ltr"
+                  disabled={editingExam.type === 'challenge60'}
+                  value={editingExam.type === 'challenge60' ? 1 : editingExam.durationMinutes}
+                  onChange={e =>
+                    setEditingExam({ ...editingExam, durationMinutes: Number(e.target.value) || 10 })
+                  }
+                  placeholder="المدة (دقيقة)"
+                  className="h-10 px-3 rounded-xl bg-[#0A1122] border border-slate-700/70 text-xs text-white font-mono outline-none disabled:opacity-50"
+                />
+              </div>
+
+              <div className="space-y-3">
+                {editingExam.questions.map((q, qi) => (
+                  <div key={q.id || qi} className="bg-[#0A1122] border border-slate-700/60 rounded-2xl p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black text-indigo-300">سؤال {qi + 1}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingExam({
+                            ...editingExam,
+                            questions: editingExam.questions.filter((_, idx) => idx !== qi),
+                          })
+                        }
+                        className="w-7 h-7 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 flex items-center justify-center"
+                        title="حذف السؤال"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={q.question}
+                      onChange={e => {
+                        const nextQs = [...editingExam.questions];
+                        nextQs[qi] = { ...q, question: e.target.value };
+                        setEditingExam({ ...editingExam, questions: nextQs });
+                      }}
+                      placeholder="نص السؤال"
+                      className="w-full h-10 px-3 rounded-xl bg-[#111B30] border border-slate-700/60 text-xs text-white outline-none focus:border-teal-400"
+                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {q.options.map((opt, oi) => (
+                        <div key={oi} className="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name={`edit_correct_${qi}`}
+                            checked={q.correctIndex === oi}
+                            onChange={() => {
+                              const nextQs = [...editingExam.questions];
+                              nextQs[qi] = { ...q, correctIndex: oi };
+                              setEditingExam({ ...editingExam, questions: nextQs });
+                            }}
+                            className="accent-emerald-400"
+                          />
+                          <input
+                            type="text"
+                            value={opt}
+                            onChange={e => {
+                              const nextQs = [...editingExam.questions];
+                              const nextOpts = [...q.options];
+                              nextOpts[oi] = e.target.value;
+                              nextQs[qi] = { ...q, options: nextOpts };
+                              setEditingExam({ ...editingExam, questions: nextQs });
+                            }}
+                            placeholder={`الخيار ${oi + 1}`}
+                            className="flex-1 h-9 px-3 rounded-lg bg-[#111B30] border border-slate-700/60 text-xs text-white outline-none focus:border-emerald-400"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      value={q.explanation || ''}
+                      onChange={e => {
+                        const nextQs = [...editingExam.questions];
+                        nextQs[qi] = { ...q, explanation: e.target.value };
+                        setEditingExam({ ...editingExam, questions: nextQs });
+                      }}
+                      placeholder="شرح الإجابة الصحيحة (اختياري)"
+                      className="w-full h-9 px-3 rounded-lg bg-[#111B30] border border-slate-700/60 text-xs text-white outline-none"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setEditingExam({
+                    ...editingExam,
+                    questions: [
+                      ...editingExam.questions,
+                      {
+                        id: `q_${Date.now()}`,
+                        question: '',
+                        options: ['', '', '', ''],
+                        correctIndex: 0,
+                        difficulty: 'medium',
+                      },
+                    ],
+                  })
+                }
+                className="w-full h-10 rounded-xl bg-slate-800 hover:bg-slate-700 border border-dashed border-slate-600 text-xs font-bold text-slate-200 flex items-center justify-center gap-1.5"
+              >
+                <Plus size={14} />
+                <span>إضافة سؤال جديد</span>
+              </button>
+            </div>
+
+            <div className="p-4 border-t border-slate-700/60 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingExam(null)}
+                className="h-10 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveEditedExam}
+                className="h-10 px-5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-black flex items-center gap-1.5"
+              >
+                <Save size={14} />
+                <span>حفظ التعديلات</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* EDIT LECTURE SUMMARY & FLASHCARDS MODAL                        */}
+      {/* ============================================================== */}
+      {editingSummaryTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-sm" dir="rtl">
+          <div className="w-full max-w-3xl bg-[#111B30] border border-teal-400/35 rounded-3xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="p-4 border-b border-slate-700/60 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-black text-white leading-snug break-words">
+                  الملخص الذهبي وبطاقات الحفظ
+                </h3>
+                <p className="text-[11px] text-teal-300/85 mt-0.5 break-words">
+                  {editingSummaryTarget.lectureTitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingSummaryTarget(null)}
+                className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 flex items-center justify-center text-slate-300 shrink-0"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-4 space-y-5">
+              {/* Summary Points */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-black text-teal-300">نقاط الملخص الذهبي</h4>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingSummaryTarget({
+                        ...editingSummaryTarget,
+                        summaryPoints: [...editingSummaryTarget.summaryPoints, ''],
+                      })
+                    }
+                    className="h-8 px-3 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/30 text-teal-200 text-[11px] font-bold flex items-center gap-1"
+                  >
+                    <Plus size={12} />
+                    <span>إضافة نقطة</span>
+                  </button>
+                </div>
+                {editingSummaryTarget.summaryPoints.length === 0 ? (
+                  <p className="text-xs text-slate-400 bg-[#0A1122] rounded-xl p-3 text-center">
+                    لا توجد نقاط ملخص بعد. اضغط «إضافة نقطة» أو أرفق ملخصاً من قسم الذكاء.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {editingSummaryTarget.summaryPoints.map((pt, idx) => (
+                      <div key={idx} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={pt}
+                          onChange={e => {
+                            const nextPts = [...editingSummaryTarget.summaryPoints];
+                            nextPts[idx] = e.target.value;
+                            setEditingSummaryTarget({ ...editingSummaryTarget, summaryPoints: nextPts });
+                          }}
+                          placeholder={`نقطة ملخص ${idx + 1}`}
+                          className="flex-1 h-9 px-3 rounded-xl bg-[#0A1122] border border-slate-700/70 text-xs text-white outline-none focus:border-teal-400"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingSummaryTarget({
+                              ...editingSummaryTarget,
+                              summaryPoints: editingSummaryTarget.summaryPoints.filter((_, i) => i !== idx),
+                            })
+                          }
+                          className="w-8 h-8 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 flex items-center justify-center shrink-0"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Flashcards */}
+              <div className="space-y-2.5 border-t border-slate-700/60 pt-4">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-black text-indigo-300">بطاقات الحفظ (Flashcards)</h4>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingSummaryTarget({
+                        ...editingSummaryTarget,
+                        flashcards: [
+                          ...editingSummaryTarget.flashcards,
+                          { id: `fc_${Date.now()}`, front: '', back: '' },
+                        ],
+                      })
+                    }
+                    className="h-8 px-3 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 text-indigo-200 text-[11px] font-bold flex items-center gap-1"
+                  >
+                    <Plus size={12} />
+                    <span>إضافة بطاقة</span>
+                  </button>
+                </div>
+                {editingSummaryTarget.flashcards.length === 0 ? (
+                  <p className="text-xs text-slate-400 bg-[#0A1122] rounded-xl p-3 text-center">
+                    لا توجد بطاقات حفظ بعد. اضغط «إضافة بطاقة» لإنشاء واحدة.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {editingSummaryTarget.flashcards.map((fc, idx) => (
+                      <div key={fc.id || idx} className="bg-[#0A1122] border border-slate-700/60 rounded-xl p-3 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold text-indigo-300">بطاقة {idx + 1}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingSummaryTarget({
+                                ...editingSummaryTarget,
+                                flashcards: editingSummaryTarget.flashcards.filter((_, i) => i !== idx),
+                              })
+                            }
+                            className="w-7 h-7 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 flex items-center justify-center"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={fc.front}
+                          onChange={e => {
+                            const nextCards = [...editingSummaryTarget.flashcards];
+                            nextCards[idx] = { ...fc, front: e.target.value };
+                            setEditingSummaryTarget({ ...editingSummaryTarget, flashcards: nextCards });
+                          }}
+                          placeholder="الوجه (السؤال / المصطلح)"
+                          className="w-full h-9 px-3 rounded-lg bg-[#111B30] border border-slate-700/60 text-xs text-white outline-none focus:border-indigo-400"
+                        />
+                        <input
+                          type="text"
+                          value={fc.back}
+                          onChange={e => {
+                            const nextCards = [...editingSummaryTarget.flashcards];
+                            nextCards[idx] = { ...fc, back: e.target.value };
+                            setEditingSummaryTarget({ ...editingSummaryTarget, flashcards: nextCards });
+                          }}
+                          placeholder="الظهر (الإجابة / التعريف)"
+                          className="w-full h-9 px-3 rounded-lg bg-[#111B30] border border-slate-700/60 text-xs text-teal-200 outline-none focus:border-teal-400"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-slate-700/60 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingSummaryTarget(null)}
+                className="h-10 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveEditedSummary}
+                className="h-10 px-5 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-black flex items-center gap-1.5"
+              >
+                <Save size={14} />
+                <span>حفظ التعديلات</span>
+              </button>
             </div>
           </div>
         </div>

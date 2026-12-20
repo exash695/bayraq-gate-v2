@@ -7,7 +7,8 @@ import {
 } from "lucide-react";
 import { useSchoolPlatform } from "./SchoolPlatformContext";
 import { academicService } from "../../services/academicService";
-import { getSubjectsForGrade } from "../../utils/studentUtils";
+import { extractSectionLetter } from "../../utils/gradeMatcher";
+import { getSubjectsForGrade, normalizeGradeName, normalizeArabicText } from "../../utils/studentUtils";
 import { printHTML, downloadFileFromUrl } from "../../lib/exportUtils";
 
 export const isOralSubject = (subjectName?: string, subjectId?: string): boolean => {

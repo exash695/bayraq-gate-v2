@@ -1,10 +1,14 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   collection,
   addDoc,
   serverTimestamp,
   doc,
   deleteDoc,
+  setDoc,
+  getDocs,
+  query,
+  where,
   db,
 } from "../../lib/firebase";
 import {
@@ -17,6 +21,10 @@ import {
   Sparkles,
   CheckCircle,
   AlertCircle,
+  Mic,
+  Square,
+  RotateCcw,
+  Volume2,
 } from "lucide-react";
 import { VerticalScrollPicker } from "./VerticalScrollPicker";
 import { useSchoolPlatform } from "./SchoolPlatformContext";

@@ -6,8 +6,14 @@ import {
   doc,
   setDoc,
   updateDoc,
+  increment,
+  query,
+  where,
+  getDocs,
   db,
 } from "../../lib/firebase";
+import { academicService } from "../../services/academicService";
+import { notificationService } from "../../services/notificationService";
 import {
   Award,
   CheckCircle,
@@ -32,7 +38,7 @@ import {
 import { useSchoolPlatform } from "./SchoolPlatformContext";
 
 export const TeacherControlAssessmentTab: React.FC = () => {
-  const { activeClassStudents, activeMetricModal, activeTeacherSubject, activeWorkingClass, customPointsInput, evaluationOverrides, getDynamicOutstandingBadges, getLatestGrade, getStudentSubjectPoints, grade, prideMessageText, progress, selectedEvaluationStudentId, selectedEvaluationSubTab, selectedTeacherClass, targetBroadcastGrade, setActiveMetricModal, setCustomPointsInput, setEvaluationOverrides, setPrideMessageText, setSelectedEvaluationStudentId, setSelectedEvaluationSubTab, setStudentSearchQuery, showToast, studentSearchQuery } = useSchoolPlatform();
+  const { activeClassStudents, activeMetricModal, activeTeacherSubject, activeWorkingClass, customPointsInput, evaluationOverrides, getDynamicOutstandingBadges, getLatestGrade, getStudentSubjectPoints, grade, prideMessageText, progress, resolvedSchoolId, schoolId, selectedEvaluationStudentId, selectedEvaluationSubTab, selectedTeacherClass, targetBroadcastGrade, setActiveMetricModal, setCustomPointsInput, setEvaluationOverrides, setPrideMessageText, setSelectedEvaluationStudentId, setSelectedEvaluationSubTab, setStudentSearchQuery, showToast, studentSearchQuery } = useSchoolPlatform();
 
   const isAllSections = !selectedTeacherClass || selectedTeacherClass === "ALL" || selectedTeacherClass === "كافة الشُعب";
   const displayTargetClass = isAllSections
