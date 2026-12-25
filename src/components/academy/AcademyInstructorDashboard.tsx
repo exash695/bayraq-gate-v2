@@ -33,7 +33,6 @@ import {
   Edit3,
   X,
   Check,
-  Eye,
   TrendingUp,
   Image as ImageIcon,
   Upload,
@@ -177,7 +176,6 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
   teacher,
   onBack,
   onLogout,
-  onPreviewAsStudent,
 }) => {
   const [resolvedTeacher, setResolvedTeacher] = useState(teacher);
   const instructorId = resolvedTeacher?.id || resolvedTeacher?.code || 'academy_instructor_default';
@@ -212,6 +210,11 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
   // Video Preview Modal
   const [previewLecture, setPreviewLecture] = useState<AcademyLecture | null>(null);
   const [flippedCards, setFlippedCards] = useState<Record<string, boolean>>({});
+  const [lectureDeleteTarget, setLectureDeleteTarget] = useState<{
+    chapterId: string;
+    lectureId: string;
+    lectureTitle: string;
+  } | null>(null);
 
   // AI Co-Pilot state
   const [aiMode, setAiMode] = useState<AiToolMode>('quiz');
@@ -751,6 +754,7 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
       };
     });
     await persistCourseDoc({ ...courseDoc, chapters: updatedChapters }, 'تم حذف المحاضرة');
+    setLectureDeleteTarget(null);
   };
 
   // --- Handlers: AI Co-Pilot (Text OR Image) ---
@@ -1319,18 +1323,6 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
           </div>
 
           <div className="flex items-center justify-end gap-2 shrink-0">
-            {onPreviewAsStudent && (
-              <button
-                type="button"
-                onClick={onPreviewAsStudent}
-                title="معاينة واجهة الأكاديمية"
-                className="flex h-9 px-3 rounded-xl bg-teal-500/10 hover:bg-teal-500/20 border border-teal-400/30 text-teal-200 text-xs font-bold items-center gap-1.5 whitespace-nowrap transition-colors"
-              >
-                <Eye size={14} className="text-teal-300" />
-                <span>معاينة</span>
-              </button>
-            )}
-
             <button
               type="button"
               onClick={loadStudioData}
@@ -1755,7 +1747,13 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
 
                                     <button
                                       type="button"
-                                      onClick={() => handleDeleteLecture(chapter.id, lec.id)}
+                                      onClick={() =>
+                                        setLectureDeleteTarget({
+                                          chapterId: chapter.id,
+                                          lectureId: lec.id,
+                                          lectureTitle: lec.title,
+                                        })
+                                      }
                                       title="حذف المحاضرة"
                                       className="w-8 h-8 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 flex items-center justify-center"
                                     >
@@ -3943,6 +3941,55 @@ export const AcademyInstructorDashboard: React.FC<AcademyInstructorProps> = ({
                 <Save size={14} />
                 <span>حفظ التعديلات</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* DELETE LECTURE CONFIRMATION MODAL                              */}
+      {/* ============================================================== */}
+      {lectureDeleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          dir="rtl"
+        >
+          <div className="w-full max-w-md bg-[#111B30] border border-rose-500/35 rounded-3xl shadow-2xl overflow-hidden">
+            <div className="p-5 space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center shrink-0">
+                  <Trash2 size={20} />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <h3 className="text-sm sm:text-base font-black text-white">تأكيد حذف المحاضرة</h3>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    هل أنت متأكد من رغبتك في حذف المحاضرة{' '}
+                    <span className="font-bold text-rose-300">«{lectureDeleteTarget.lectureTitle}»</span>؟ لا يمكن التراجع عن هذا الإجراء بعد الحذف.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-700/60">
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => setLectureDeleteTarget(null)}
+                  className="h-10 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 disabled:opacity-50"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() =>
+                    handleDeleteLecture(lectureDeleteTarget.chapterId, lectureDeleteTarget.lectureId)
+                  }
+                  className="h-10 px-5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-black flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Trash2 size={14} />
+                  <span>{isSaving ? 'جاري الحذف...' : 'نعم، تأكيد الحذف'}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { collection, query, where, onSnapshot, addDoc, serverTimestamp, deleteDoc, doc } from '../lib/firebase';
 import { db } from '../lib/firebase';
-import { FileText, Plus, Trash2, Calendar, Save, X, Image as ImageIcon, CheckCircle, Loader, Filter, Maximize2, ArrowRight } from 'lucide-react';
+import { FileText, Plus, Trash2, Calendar, Save, X, Image as ImageIcon, CheckCircle, Loader, Filter, Maximize2, ArrowRight, Paperclip, Download, ExternalLink } from 'lucide-react';
 import { uploadFileToR2 } from '../services/uploadService';
 
 interface TeacherExamPapersProps {
@@ -20,6 +20,7 @@ export const TeacherExamPapers: React.FC<TeacherExamPapersProps> = ({ schoolId, 
   const [year, setYear] = useState(new Date().getFullYear().toString());
   const [role, setRole] = useState('الدور الأول');
   const [paperImage, setPaperImage] = useState<File | null>(null);
+  const [paperFile, setPaperFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
 
   const [filterYear, setFilterYear] = useState('الكل');
@@ -65,20 +66,31 @@ export const TeacherExamPapers: React.FC<TeacherExamPapersProps> = ({ schoolId, 
   }, [schoolId, teacherData, selectedClass]);
 
   const handleAddPaper = async () => {
-    if (!paperImage) return alert("يرجى اختيار صورة الورقة الامتحانية");
+    if (!paperImage && !paperFile) return alert("يرجى اختيار صورة أو ملف الورقة الامتحانية");
     if (!year || !role) return alert("يرجى تحديد السنة والدور");
     
     setIsUploading(true);
     try {
-      let finalUrl: string;
+      let finalUrl: string | null = null;
+      let finalFileUrl: string | null = null;
+      let finalFileName: string | null = null;
+      let finalFileType: string | null = null;
+
       try {
-        finalUrl = await uploadFileToR2(paperImage);
+        if (paperImage) {
+          finalUrl = await uploadFileToR2(paperImage);
+        }
+        if (paperFile) {
+          finalFileUrl = await uploadFileToR2(paperFile);
+          finalFileName = paperFile.name;
+          finalFileType = paperFile.type || 'application/octet-stream';
+        }
       } catch (error: any) {
         const errMsg = String(error?.message || '');
         if (errMsg.includes('413') || errMsg.includes('<!doctype html>')) {
           throw new Error('الخادم أرجع استجابة غير صالحة (قد يكون الملف كبيراً جداً)');
         }
-        throw new Error(errMsg || 'فشل رفع الصورة');
+        throw new Error(errMsg || 'فشل رفع المرفق');
       }
 
       const isAll = !selectedClass || selectedClass === 'ALL' || selectedClass === 'كافة الشُعب';
@@ -91,6 +103,9 @@ export const TeacherExamPapers: React.FC<TeacherExamPapersProps> = ({ schoolId, 
         year,
         role,
         imageUrl: finalUrl,
+        fileUrl: finalFileUrl,
+        fileName: finalFileName,
+        fileType: finalFileType,
         targetGrade: isAll ? 'all' : selectedClass,
         section: isAll ? null : selectedClass,
         targetSections: isAll ? teacherSecNames : [selectedClass],
@@ -100,11 +115,14 @@ export const TeacherExamPapers: React.FC<TeacherExamPapersProps> = ({ schoolId, 
       
       setShowAddModal(false);
       setPaperImage(null);
+      setPaperFile(null);
       setYear(new Date().getFullYear().toString());
       setRole('الدور الأول');
       
-      // Auto open the uploaded image
-      setViewImage(finalUrl);
+      // Auto open the uploaded image if present
+      if (finalUrl) {
+        setViewImage(finalUrl);
+      }
     } catch (e: any) {
       console.error(e);
       alert(e.message || "حدث خطأ أثناء رفع الورقة");
@@ -269,18 +287,53 @@ export const TeacherExamPapers: React.FC<TeacherExamPapersProps> = ({ schoolId, 
                     <Trash2 size={18} />
                   </button>
                 </div>
-                <div 
-                  className="w-full h-24 rounded-2xl overflow-hidden bg-white/5 border border-white/10 cursor-pointer hover:border-fuchsia-500/50 transition-all relative group shadow-sm"
-                  onClick={() => setViewImage(paper.imageUrl)}
-                >
-                  <img src={paper.imageUrl} alt="Exam Paper" className="w-full h-full object-cover object-top opacity-80 group-hover:opacity-100 transition-opacity" />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex items-end justify-center pb-3 opacity-90 group-hover:opacity-100 transition-opacity">
-                    <div className="flex items-center gap-2 text-white/90 bg-black/50 backdrop-blur-md px-3 py-1.5 rounded-full text-xs font-bold border border-white/10">
-                      <Maximize2 size={14} />
-                      <span>انقر لعرض الورقة كاملة</span>
+                {paper.imageUrl && (
+                  <div 
+                    className="w-full h-24 rounded-2xl overflow-hidden bg-white/5 border border-white/10 cursor-pointer hover:border-fuchsia-500/50 transition-all relative group shadow-sm"
+                    onClick={() => setViewImage(paper.imageUrl)}
+                  >
+                    <img src={paper.imageUrl} alt="Exam Paper" className="w-full h-full object-cover object-top opacity-80 group-hover:opacity-100 transition-opacity" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent flex items-end justify-center pb-3 opacity-90 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center gap-2 text-white/90 bg-black/50 backdrop-blur-md px-3 py-1.5 rounded-full text-xs font-bold border border-white/10">
+                        <Maximize2 size={14} />
+                        <span>انقر لعرض الورقة كاملة</span>
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
+
+                {paper.fileUrl && (
+                  <div className={`flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-fuchsia-500/10 border border-fuchsia-500/25 ${paper.imageUrl ? 'mt-3' : ''}`}>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-fuchsia-500/20 text-fuchsia-300 flex items-center justify-center shrink-0">
+                        <FileText size={20} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-black text-white truncate">{paper.fileName || `ورقة امتحانية (${paper.year} - ${paper.role})`}</p>
+                        <p className="text-[11px] font-bold text-fuchsia-300/80">ملف مرفق للورقة الامتحانية</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <a
+                        href={paper.fileUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+                      >
+                        <ExternalLink size={14} />
+                        <span>عرض</span>
+                      </a>
+                      <a
+                        href={paper.fileUrl}
+                        download={paper.fileName || `exam-paper-${paper.year}`}
+                        className="px-3.5 py-2 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+                      >
+                        <Download size={14} />
+                        <span>تحميل</span>
+                      </a>
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -325,30 +378,30 @@ export const TeacherExamPapers: React.FC<TeacherExamPapersProps> = ({ schoolId, 
               </div>
 
               <div>
-                <label className="block text-white/70 font-bold text-sm mb-2">صورة الورقة</label>
+                <label className="block text-white/70 font-bold text-sm mb-2">صورة الورقة (اختياري عند رفع ملف)</label>
                 <div 
-                  className="w-full border-2 border-dashed border-white/10 hover:border-fuchsia-500/50 rounded-xl p-8 flex flex-col items-center justify-center cursor-pointer transition-colors bg-white/5"
+                  className="w-full border-2 border-dashed border-white/10 hover:border-fuchsia-500/50 rounded-xl p-6 flex flex-col items-center justify-center cursor-pointer transition-colors bg-white/5"
                   onClick={() => document.getElementById('examPaperInput')?.click()}
                 >
                   {paperImage ? (
                     <div className="text-center relative w-full h-full flex flex-col items-center justify-center">
                       <button 
                         onClick={(e) => { e.stopPropagation(); setPaperImage(null); }}
-                        className="absolute -top-4 -right-4 w-8 h-8 bg-red-500/20 text-red-400 rounded-full flex items-center justify-center hover:bg-red-500 hover:text-white transition-colors"
+                        className="absolute -top-2 -right-2 w-8 h-8 bg-red-500/20 text-red-400 rounded-full flex items-center justify-center hover:bg-red-500 hover:text-white transition-colors"
                         title="إزالة الصورة"
                       >
                         <X size={16} />
                       </button>
-                      <CheckCircle size={36} className="text-emerald-400 mx-auto mb-3" />
-                      <p className="text-white text-sm font-bold truncate max-w-[200px]">{paperImage.name}</p>
+                      <CheckCircle size={32} className="text-emerald-400 mx-auto mb-2" />
+                      <p className="text-white text-sm font-bold truncate max-w-[220px]">{paperImage.name}</p>
                     </div>
                   ) : (
                     <>
-                      <div className="w-16 h-16 rounded-full bg-fuchsia-500/10 flex items-center justify-center mb-4 border border-fuchsia-500/20">
-                        <ImageIcon size={32} className="text-fuchsia-400" />
+                      <div className="w-12 h-12 rounded-full bg-fuchsia-500/10 flex items-center justify-center mb-3 border border-fuchsia-500/20">
+                        <ImageIcon size={24} className="text-fuchsia-400" />
                       </div>
-                      <p className="text-white/80 font-bold text-base mb-1">انقر لاختيار صورة الورقة</p>
-                      <p className="text-white/40 text-xs">JPG, PNG, WEBP (الحد الأقصى 5MB)</p>
+                      <p className="text-white/80 font-bold text-sm mb-1">انقر لاختيار صورة الورقة</p>
+                      <p className="text-white/40 text-xs">JPG, PNG, WEBP</p>
                     </>
                   )}
                   <input
@@ -360,6 +413,50 @@ export const TeacherExamPapers: React.FC<TeacherExamPapersProps> = ({ schoolId, 
                       if (e.target.files && e.target.files[0]) {
                         setPaperImage(e.target.files[0]);
                       }
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-white/70 font-bold text-sm mb-2">ملف الورقة الامتحانية (اختياري عند رفع صورة)</label>
+                <div 
+                  className="w-full border-2 border-dashed border-white/10 hover:border-cyan-500/50 rounded-xl p-6 flex flex-col items-center justify-center cursor-pointer transition-colors bg-white/5"
+                  onClick={() => document.getElementById('examPaperFileInput')?.click()}
+                >
+                  {paperFile ? (
+                    <div className="text-center relative w-full h-full flex flex-col items-center justify-center">
+                      <button 
+                        onClick={(e) => { e.stopPropagation(); setPaperFile(null); }}
+                        className="absolute -top-2 -right-2 w-8 h-8 bg-red-500/20 text-red-400 rounded-full flex items-center justify-center hover:bg-red-500 hover:text-white transition-colors"
+                        title="إزالة الملف"
+                      >
+                        <X size={16} />
+                      </button>
+                      <CheckCircle size={32} className="text-emerald-400 mx-auto mb-2" />
+                      <p className="text-white text-sm font-bold truncate max-w-[220px]">{paperFile.name}</p>
+                      <p className="text-white/40 text-xs mt-1">{(paperFile.size / 1024).toFixed(0)} KB</p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="w-12 h-12 rounded-full bg-cyan-500/10 flex items-center justify-center mb-3 border border-cyan-500/20">
+                        <Paperclip size={24} className="text-cyan-400" />
+                      </div>
+                      <p className="text-white/80 font-bold text-sm mb-1">انقر لرفع ملف PDF أو مستند</p>
+                      <p className="text-white/40 text-xs">PDF, Word, Excel, PowerPoint</p>
+                    </>
+                  )}
+                  <input
+                    type="file"
+                    id="examPaperFileInput"
+                    accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.zip,.rar,application/pdf"
+                    className="hidden"
+                    onChange={e => {
+                      if (e.target.files && e.target.files[0]) {
+                        setPaperFile(e.target.files[0]);
+                      }
+                      e.target.value = '';
                     }}
                   />
                 </div>

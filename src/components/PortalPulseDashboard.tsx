@@ -5,7 +5,7 @@ import { db, auth } from '../lib/firebase';
 import { handleFirestoreError, OperationType } from '../lib/firestoreUtils';
 import { academicService } from '../services/academicService';
 import { staffService } from '../services/staffService';
-import { Shield, Lock, Unlock, CheckCircle, Search, Mail, Trash2, Activity, Filter, AlertTriangle, MessageSquare, Pin, MessageSquareText, Ban, Star, Users, User, UserCircle, ShieldCheck, RotateCcw, PauseCircle, Clock, Key, GraduationCap, Briefcase, Heart, Contact, Smartphone, LogOut, Bell, UserCheck, BarChart2, Plus, Sparkles, ThumbsUp, MessageCircle, Share2, School } from 'lucide-react';
+import { Shield, Lock, Unlock, CheckCircle, Search, Mail, Trash2, Activity, Filter, AlertTriangle, MessageSquare, Pin, MessageSquareText, Ban, Star, Users, User, UserCircle, ShieldCheck, RotateCcw, PauseCircle, Clock, Key, GraduationCap, Briefcase, Heart, Contact, Smartphone, LogOut, Bell, UserCheck, BarChart2, Plus, Sparkles, ThumbsUp, MessageCircle, Share2, School, Image as ImageIcon, X } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { logActivity } from '../utils/auditLogger';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -14,6 +14,7 @@ import { subscribeMultiQuery } from '../utils/firestoreSubscriptions';
 import { usePortalData } from '../hooks/usePortalData';
 import { mergeDashboardData } from '../lib/dataMerger';
 import { realtimeManager } from '../lib/realtimeManager';
+import { uploadFileToR2 } from '../services/uploadService';
 
 interface UserData {
   id: string;
@@ -324,6 +325,8 @@ export const PortalPulseDashboard: React.FC<PortalPulseDashboardProps> = ({ show
   // Admin announcement states
   const [isAdminPublishOpen, setIsAdminPublishOpen] = useState(false);
   const [adminPostContent, setAdminPostContent] = useState('');
+  const [adminPostImageFile, setAdminPostImageFile] = useState<File | null>(null);
+  const [adminPostImagePreview, setAdminPostImagePreview] = useState<string | null>(null);
   const [adminPostTargetStage, setAdminPostTargetStage] = useState<string>('all');
   const [adminPostTargetGrade, setAdminPostTargetGrade] = useState<string>('all_grades');
   const [adminPostTargetSection, setAdminPostTargetSection] = useState<string>('all_sections');
@@ -1422,14 +1425,32 @@ export const PortalPulseDashboard: React.FC<PortalPulseDashboardProps> = ({ show
     }
   };
 
+  const handleSelectAdminPostImage = (file: File | null) => {
+    if (adminPostImagePreview) {
+      URL.revokeObjectURL(adminPostImagePreview);
+    }
+    if (!file) {
+      setAdminPostImageFile(null);
+      setAdminPostImagePreview(null);
+      return;
+    }
+    setAdminPostImageFile(file);
+    setAdminPostImagePreview(URL.createObjectURL(file));
+  };
+
   const handlePublishAdminPost = async () => {
-    if (!adminPostContent.trim()) {
-      showToast('الرجاء كتابة محتوى المنشور أولاً.', 'error');
+    if (!adminPostContent.trim() && !adminPostImageFile) {
+      showToast('الرجاء كتابة محتوى المنشور أو إرفاق صورة أولاً.', 'error');
       return;
     }
 
     try {
       setIsPublishingAdminPost(true);
+
+      let uploadedMediaUrl: string | null = null;
+      if (adminPostImageFile) {
+        uploadedMediaUrl = await uploadFileToR2(adminPostImageFile);
+      }
 
       // System recognizes the school by itself from dashboard state
       const targetSchoolId = selectedSchoolId || 'all';
@@ -1471,7 +1492,8 @@ export const PortalPulseDashboard: React.FC<PortalPulseDashboardProps> = ({ show
         userId: 'admin-broadcast',
         userName: 'الإدارة 🏛️',
         userPhotoURL: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150',
-        content: adminPostContent.trim(),
+        content: adminPostContent.trim() || 'إعلان إداري مصوّر 📢',
+        mediaUrl: uploadedMediaUrl,
         timestamp: serverTimestamp(),
         schoolId: targetSchoolId,
         schoolName: targetSchoolName,
@@ -1498,10 +1520,14 @@ export const PortalPulseDashboard: React.FC<PortalPulseDashboardProps> = ({ show
       
       // Reset state
       setAdminPostContent('');
+      handleSelectAdminPostImage(null);
       setAdminPostTargetStage('all');
       setAdminPostTargetGrade('all_grades');
       setAdminPostTargetSchool('all');
       setIsAdminPublishOpen(false);
+      if (showPosts) {
+        fetchPosts();
+      }
 
     } catch (err) {
       console.error('Error publishing admin post:', err);
@@ -2182,17 +2208,58 @@ export const PortalPulseDashboard: React.FC<PortalPulseDashboardProps> = ({ show
                     />
                   </div>
 
+                  {/* Admin Post Image Attachment */}
+                  <div className="space-y-2">
+                    <label className="block text-[11px] text-[#00E5FF] font-bold">إرفاق صورة مع المنشور الإداري (اختياري):</label>
+                    {adminPostImagePreview ? (
+                      <div className="relative rounded-2xl overflow-hidden border border-[#00E5FF]/30 bg-slate-950/90 p-2">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectAdminPostImage(null)}
+                          className="absolute top-3 left-3 w-8 h-8 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white flex items-center justify-center shadow-lg cursor-pointer z-10"
+                          title="إزالة الصورة"
+                        >
+                          <X size={16} />
+                        </button>
+                        <img
+                          src={adminPostImagePreview}
+                          alt="معاينة صورة المنشور"
+                          className="w-full max-h-60 object-contain rounded-xl"
+                        />
+                        <p className="text-[11px] text-cyan-300 font-bold mt-2 px-1 truncate">{adminPostImageFile?.name}</p>
+                      </div>
+                    ) : (
+                      <label className="flex items-center justify-center gap-2.5 w-full py-3 px-4 rounded-xl border border-dashed border-cyan-400/35 bg-slate-950/60 hover:bg-slate-900/80 text-cyan-300 text-xs font-bold cursor-pointer transition-all">
+                        <ImageIcon size={16} />
+                        <span>اضغط لإرفاق صورة مع المنشور الإداري</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] || null;
+                            if (f) handleSelectAdminPostImage(f);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
+
                   {/* Submit buttons */}
                   <div className="flex justify-end gap-2.5 pt-1">
                     <button
-                      onClick={() => setIsAdminPublishOpen(false)}
+                      onClick={() => {
+                        setIsAdminPublishOpen(false);
+                        handleSelectAdminPostImage(null);
+                      }}
                       className="px-5 py-2.5 bg-white/5 hover:bg-white/10 text-white font-bold rounded-xl text-xs transition-all"
                     >
                       تراجع
                     </button>
                     <button
                       onClick={handlePublishAdminPost}
-                      disabled={isPublishingAdminPost || !adminPostContent.trim()}
+                      disabled={isPublishingAdminPost || (!adminPostContent.trim() && !adminPostImageFile)}
                       className="px-6 py-2.5 bg-gradient-to-r from-blue-600 to-[#00E5FF] hover:scale-105 active:scale-95 disabled:opacity-50 disabled:hover:scale-100 text-slate-950 font-black rounded-xl text-xs transition-all cursor-pointer whitespace-nowrap"
                     >
                       {isPublishingAdminPost ? 'جاري النشر وتعميم المنشور... ⏳' : 'نشر وتعميم الإعلان الإداري 🚀'}

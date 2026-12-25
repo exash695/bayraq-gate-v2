@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { collection, query, where, orderBy, onSnapshot, addDoc, serverTimestamp, deleteDoc, doc, updateDoc } from '../lib/firebase';
 import { db } from '../lib/firebase';
-import { Database, Plus, Trash2, Edit2, BookOpen, Layers, Calendar, BookOpenText, ArrowRight, Save, X, CheckCircle, BrainCircuit, Search, Filter, Scan, Loader, FileText } from 'lucide-react';
+import { Database, Plus, Trash2, Edit2, BookOpen, Layers, Calendar, BookOpenText, ArrowRight, Save, X, CheckCircle, BrainCircuit, Search, Filter, Scan, Loader, FileText, Image as ImageIcon, Paperclip, Download, ExternalLink, Maximize2 } from 'lucide-react';
+import { uploadFileToR2 } from '../services/uploadService';
 import { TeacherExamPapers } from './TeacherExamPapers';
 import { BerqCharacter } from './BerqCharacterManager';
 
@@ -29,6 +30,11 @@ export const TeacherQuestionBank: React.FC<TeacherQuestionBankProps> = ({ school
   const [qText, setQText] = useState('');
   const [qDifficulty, setQDifficulty] = useState('medium');
   const [qTags, setQTags] = useState('');
+  const [qImageFile, setQImageFile] = useState<File | null>(null);
+  const [qImagePreview, setQImagePreview] = useState<string | null>(null);
+  const [qAttachmentFile, setQAttachmentFile] = useState<File | null>(null);
+  const [isSavingQuestion, setIsSavingQuestion] = useState(false);
+  const [previewQuestionImage, setPreviewQuestionImage] = useState<string | null>(null);
 
   const categories = [
     { id: 'ministerial', title: "أسئلة وزارية", icon: BookOpen, color: "text-amber-400", bg: "bg-amber-400/10", border: "border-amber-400/20", desc: "أرشفة أسئلة السنوات السابقة" },
@@ -103,13 +109,59 @@ export const TeacherQuestionBank: React.FC<TeacherQuestionBankProps> = ({ school
       }
   }, [activeCategory, allQuestions]);
 
+  const handleSelectQuestionImage = (file: File | null) => {
+    if (qImagePreview) {
+      URL.revokeObjectURL(qImagePreview);
+    }
+    if (!file) {
+      setQImageFile(null);
+      setQImagePreview(null);
+      return;
+    }
+    setQImageFile(file);
+    setQImagePreview(URL.createObjectURL(file));
+  };
+
+  const resetAddQuestionForm = () => {
+    setQText('');
+    setQTags('');
+    setQDifficulty('medium');
+    handleSelectQuestionImage(null);
+    setQAttachmentFile(null);
+  };
+
   const handleAddQuestion = async () => {
-    if (!qText.trim()) return alert("يرجى كتابة نص السؤال");
+    if (!qText.trim() && !qImageFile && !qAttachmentFile) {
+      return alert("يرجى كتابة نص السؤال أو إرفاق صورة أو ملف");
+    }
 
     const isAll = !selectedClass || selectedClass === 'ALL' || selectedClass === 'كافة الشُعب';
     const teacherSecNames = (teacherData?.classes || []).filter(Boolean);
 
+    setIsSavingQuestion(true);
     try {
+      let imageUrl: string | null = null;
+      let fileUrl: string | null = null;
+      let fileName: string | null = null;
+      let fileType: string | null = null;
+
+      if (qImageFile) {
+        imageUrl = await uploadFileToR2(qImageFile);
+      }
+      if (qAttachmentFile) {
+        fileUrl = await uploadFileToR2(qAttachmentFile);
+        fileName = qAttachmentFile.name;
+        fileType = qAttachmentFile.type || 'application/octet-stream';
+      }
+
+      const fallbackText =
+        qText.trim() ||
+        (imageUrl && fileUrl
+          ? 'سؤال مرفق بصورة وملف'
+          : imageUrl
+            ? 'سؤال مصوّر'
+            : `سؤال مرفق بملف: ${fileName || 'مستند'}`);
+
       await addDoc(collection(db, 'question_bank'), {
         schoolId,
         teacherId: teacherData?.id || teacherData?.code || 'unknown',
@@ -119,19 +171,23 @@ export const TeacherQuestionBank: React.FC<TeacherQuestionBankProps> = ({ school
         section: isAll ? null : selectedClass,
         targetSections: isAll ? teacherSecNames : [selectedClass],
         targetSectionLabel: isAll ? "كافة الشُعب" : selectedClass,
-        text: qText,
+        text: fallbackText,
+        imageUrl,
+        fileUrl,
+        fileName,
+        fileType,
         type: 'custom',
         difficulty: qDifficulty,
         tags: qTags.split(',').map(t => t.trim()).filter(Boolean),
         createdAt: serverTimestamp()
       });
       setShowAddModal(false);
-      // Reset form
-      setQText('');
-      setQTags('');
-    } catch (e) {
+      resetAddQuestionForm();
+    } catch (e: any) {
       console.error(e);
-      alert("حدث خطأ أثناء إضافة السؤال");
+      alert(e?.message || "حدث خطأ أثناء إضافة السؤال");
+    } finally {
+      setIsSavingQuestion(false);
     }
   };
 
@@ -239,6 +295,18 @@ export const TeacherQuestionBank: React.FC<TeacherQuestionBankProps> = ({ school
                           {tag}
                         </span>
                       ))}
+                      {q.imageUrl && (
+                        <span className="shrink-0 px-2 py-0.5 rounded-md text-[10px] font-black bg-cyan-500/15 text-cyan-300 border border-cyan-500/25 flex items-center gap-1">
+                          <ImageIcon size={10} />
+                          صورة
+                        </span>
+                      )}
+                      {q.fileUrl && (
+                        <span className="shrink-0 px-2 py-0.5 rounded-md text-[10px] font-black bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-500/25 flex items-center gap-1">
+                          <Paperclip size={10} />
+                          ملف
+                        </span>
+                      )}
                       <h4 className="text-white font-bold text-sm md:text-base truncate">{q.text}</h4>
                     </div>
                     
@@ -249,8 +317,60 @@ export const TeacherQuestionBank: React.FC<TeacherQuestionBankProps> = ({ school
 
                   {/* Expanded Full View */}
                   {isExpanded && (
-                    <div className="p-4 md:p-6 border-t border-white/5 bg-black/20 cursor-default" onClick={e => e.stopPropagation()}>
-                      <h4 className="text-white font-bold text-base md:text-lg mb-4 leading-relaxed">{q.text}</h4>
+                    <div className="p-4 md:p-6 border-t border-white/5 bg-black/20 cursor-default space-y-4" onClick={e => e.stopPropagation()}>
+                      <h4 className="text-white font-bold text-base md:text-lg leading-relaxed whitespace-pre-wrap">{q.text}</h4>
+
+                      {q.imageUrl && (
+                        <div className="relative rounded-xl overflow-hidden border border-cyan-500/25 bg-black/40 group/img max-w-xl">
+                          <img
+                            src={q.imageUrl}
+                            alt="صورة السؤال"
+                            onClick={() => setPreviewQuestionImage(q.imageUrl)}
+                            className="w-full max-h-[320px] object-contain cursor-zoom-in"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setPreviewQuestionImage(q.imageUrl)}
+                            className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-lg bg-black/75 hover:bg-black text-white text-[11px] font-bold flex items-center gap-1 border border-white/15"
+                          >
+                            <Maximize2 size={12} />
+                            <span>تكبير الصورة</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {q.fileUrl && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-fuchsia-500/10 border border-fuchsia-500/25">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-9 h-9 rounded-lg bg-fuchsia-500/20 text-fuchsia-300 flex items-center justify-center shrink-0">
+                              <FileText size={18} />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-black text-white truncate">{q.fileName || 'ملف مرفق بالسؤال'}</p>
+                              <p className="text-[10px] font-bold text-fuchsia-300/80">مستند مرفق مع السؤال</p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <a
+                              href={q.fileUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+                            >
+                              <ExternalLink size={13} />
+                              <span>عرض</span>
+                            </a>
+                            <a
+                              href={q.fileUrl}
+                              download={q.fileName || 'question-attachment'}
+                              className="px-3 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+                            >
+                              <Download size={13} />
+                              <span>تحميل</span>
+                            </a>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -324,20 +444,122 @@ export const TeacherQuestionBank: React.FC<TeacherQuestionBankProps> = ({ school
                   </div>
                   <h3 className="text-xl font-black text-white">إضافة سؤال جديد</h3>
                 </div>
-                <button onClick={() => setShowAddModal(false)} className="text-white/40 hover:text-white transition-colors bg-white/5 hover:bg-white/10 w-10 h-10 rounded-xl flex items-center justify-center border border-white/5 hover:border-white/10">
+                <button
+                  onClick={() => {
+                    setShowAddModal(false);
+                    resetAddQuestionForm();
+                  }}
+                  className="text-white/40 hover:text-white transition-colors bg-white/5 hover:bg-white/10 w-10 h-10 rounded-xl flex items-center justify-center border border-white/5 hover:border-white/10"
+                >
                   <X size={20} />
                 </button>
               </div>
 
               <div className="p-6 pt-2 space-y-6">
                 <div>
-                  <label className="block text-white/70 font-bold text-sm mb-2">نص السؤال</label>
+                  <label className="block text-white/70 font-bold text-sm mb-2">نص السؤال (اختياري عند رفع صورة أو ملف)</label>
                   <textarea
                     value={qText}
                     onChange={e => setQText(e.target.value)}
                     className="w-full bg-white/5 border border-white/10 rounded-xl p-4 text-white font-bold resize-none h-32 focus:border-indigo-500 outline-none transition-colors"
                     placeholder="اكتب صيغة السؤال بوضوح..."
                   />
+                </div>
+
+                {/* Image & File Upload Pickers */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {/* Image Upload */}
+                  <div>
+                    <label className="block text-white/70 font-bold text-sm mb-2">رفع صورة للسؤال (اختياري)</label>
+                    <div
+                      onClick={() => document.getElementById('questionImageUploadInput')?.click()}
+                      className="border-2 border-dashed border-white/15 hover:border-cyan-400/50 rounded-xl p-4 bg-white/[0.03] cursor-pointer transition-colors flex flex-col items-center justify-center min-h-[120px] relative"
+                    >
+                      {qImagePreview ? (
+                        <div className="w-full flex flex-col items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSelectQuestionImage(null);
+                            }}
+                            className="absolute top-2 left-2 w-7 h-7 rounded-full bg-red-500/80 hover:bg-red-500 text-white flex items-center justify-center"
+                            title="إزالة الصورة"
+                          >
+                            <X size={14} />
+                          </button>
+                          <img src={qImagePreview} alt="معاينة" className="max-h-24 rounded-lg object-contain border border-white/10" />
+                          <p className="text-[11px] text-cyan-300 font-bold truncate max-w-full">{qImageFile?.name}</p>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="w-10 h-10 rounded-full bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center mb-2">
+                            <ImageIcon size={20} className="text-cyan-400" />
+                          </div>
+                          <p className="text-xs font-bold text-white/80">اضغط لرفع صورة</p>
+                          <p className="text-[10px] text-white/40 mt-0.5">JPG, PNG, WEBP</p>
+                        </>
+                      )}
+                      <input
+                        id="questionImageUploadInput"
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0] || null;
+                          if (f) handleSelectQuestionImage(f);
+                          e.target.value = '';
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Document / File Upload */}
+                  <div>
+                    <label className="block text-white/70 font-bold text-sm mb-2">رفع ملف مرفق (اختياري)</label>
+                    <div
+                      onClick={() => document.getElementById('questionFileUploadInput')?.click()}
+                      className="border-2 border-dashed border-white/15 hover:border-fuchsia-400/50 rounded-xl p-4 bg-white/[0.03] cursor-pointer transition-colors flex flex-col items-center justify-center min-h-[120px] relative"
+                    >
+                      {qAttachmentFile ? (
+                        <div className="w-full flex flex-col items-center gap-2 text-center">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setQAttachmentFile(null);
+                            }}
+                            className="absolute top-2 left-2 w-7 h-7 rounded-full bg-red-500/80 hover:bg-red-500 text-white flex items-center justify-center"
+                            title="إزالة الملف"
+                          >
+                            <X size={14} />
+                          </button>
+                          <CheckCircle size={28} className="text-emerald-400" />
+                          <p className="text-xs font-bold text-white truncate max-w-[90%]">{qAttachmentFile.name}</p>
+                          <p className="text-[10px] text-white/40">{(qAttachmentFile.size / 1024).toFixed(0)} KB</p>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="w-10 h-10 rounded-full bg-fuchsia-500/10 border border-fuchsia-500/20 flex items-center justify-center mb-2">
+                            <Paperclip size={20} className="text-fuchsia-400" />
+                          </div>
+                          <p className="text-xs font-bold text-white/80">اضغط لرفع ملف</p>
+                          <p className="text-[10px] text-white/40 mt-0.5">PDF, Word, Excel, PowerPoint</p>
+                        </>
+                      )}
+                      <input
+                        id="questionFileUploadInput"
+                        type="file"
+                        accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.zip,.rar,application/pdf"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0] || null;
+                          if (f) setQAttachmentFile(f);
+                          e.target.value = '';
+                        }}
+                      />
+                    </div>
+                  </div>
                 </div>
 
                 <div className="flex gap-4">
@@ -368,14 +590,45 @@ export const TeacherQuestionBank: React.FC<TeacherQuestionBankProps> = ({ school
                 <div className="pt-4 pb-8 border-t border-white/10">
                   <button
                     onClick={handleAddQuestion}
-                    className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-black py-4 rounded-xl transition-all shadow-[0_0_20px_rgba(79,70,229,0.4)] flex items-center justify-center gap-2 shrink-0 mb-8"
+                    disabled={isSavingQuestion}
+                    className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-black py-4 rounded-xl transition-all shadow-[0_0_20px_rgba(79,70,229,0.4)] flex items-center justify-center gap-2 shrink-0 mb-8"
                   >
-                    <Save size={20} />
-                    حفظ السؤال في البنك
+                    {isSavingQuestion ? (
+                      <>
+                        <Loader size={20} className="animate-spin" />
+                        جاري رفع المرفقات وحفظ السؤال...
+                      </>
+                    ) : (
+                      <>
+                        <Save size={20} />
+                        حفظ السؤال في البنك
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
             </div>
+          </div>
+        )}
+
+        {previewQuestionImage && (
+          <div
+            onClick={() => setPreviewQuestionImage(null)}
+            className="fixed inset-0 z-[150] flex items-center justify-center bg-black/95 backdrop-blur-sm p-4"
+          >
+            <button
+              type="button"
+              onClick={() => setPreviewQuestionImage(null)}
+              className="fixed top-5 right-5 w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center"
+            >
+              <X size={22} />
+            </button>
+            <img
+              src={previewQuestionImage}
+              alt="صورة السؤال"
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-full max-h-[88vh] rounded-2xl object-contain"
+            />
           </div>
         )}
         </div>

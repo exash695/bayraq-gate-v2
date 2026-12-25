@@ -66,6 +66,12 @@ import {
   AppNotification,
 } from "./types";
 import { translations } from "./lib/translations";
+import { loadLocalAcademyStudentProfile } from "./types/academy";
+
+const isAcademySchoolId = (id?: string | null): boolean => {
+  const norm = normalizeCanonicalSchoolId(id);
+  return norm === "general" || norm === "academy";
+};
 
 const INITIAL_SETTINGS: AppSettings = {
   fontSize: 18,
@@ -692,9 +698,16 @@ export default function App() {
         const primary = getPrimaryUserSession();
         const savedSchool = safeStorage.getItem("s6_selectedSchoolId");
         const isVerifiedSaved = safeStorage.getItem("s6_isSchoolVerified") === "true";
+        const hasAcademyProfile = Boolean(loadLocalAcademyStudentProfile());
+        const hasValidAcademySession = Boolean(
+          isVerifiedSaved &&
+          (isAcademySchoolId(primary?.schoolId) || isAcademySchoolId(savedSchool)) &&
+          (primary?.code || primary?.role === "teacher" || hasAcademyProfile)
+        );
         const hasValidSchool = Boolean(
           (primary?.schoolId && primary.schoolId !== "general" && primary.schoolId !== "null") ||
-          (savedSchool && savedSchool !== "general" && savedSchool !== "null")
+          (savedSchool && savedSchool !== "general" && savedSchool !== "null") ||
+          hasValidAcademySession
         );
         const hasCodeOrRole = Boolean(
           primary?.code ||
@@ -702,7 +715,8 @@ export default function App() {
           primary?.role === "admin-boys" ||
           primary?.role === "admin-girls" ||
           primary?.role === "admin" ||
-          primary?.role === "developer"
+          primary?.role === "developer" ||
+          hasValidAcademySession
         );
 
         // Upon entering the app, unverified users must be directed directly to mayadeen
@@ -836,17 +850,27 @@ export default function App() {
         if (hasLoggedOut) return null;
 
         const primary = getPrimaryUserSession();
-        if (primary?.schoolId && primary.schoolId !== "general" && primary.schoolId !== "null") {
-          return primary.schoolId;
+        if (primary?.schoolId && primary.schoolId !== "null") {
+          if (primary.schoolId !== "general" || primary.code || primary.role === "teacher") {
+            return normalizeCanonicalSchoolId(primary.schoolId) || primary.schoolId;
+          }
         }
 
         const saved = safeStorage.getItem("s6_selectedSchoolId");
-        if (saved && saved !== "general" && saved !== "null" && saved !== "undefined") return saved;
+        if (saved && saved !== "null" && saved !== "undefined") {
+          if (saved !== "general" && saved !== "academy") return saved;
+          if (safeStorage.getItem("s6_isSchoolVerified") === "true" && (primary?.code || primary?.role === "teacher" || loadLocalAcademyStudentProfile())) {
+            return "general";
+          }
+        }
 
         const cachedProfile = safeStorage.getItem("bayraq_cached_user_profile") || safeStorage.getItem("bairaq_cached_auth_user");
         if (cachedProfile) {
           const parsed = typeof cachedProfile === 'string' ? JSON.parse(cachedProfile) : cachedProfile;
           if (parsed?.schoolId && parsed.schoolId !== "general" && parsed.schoolId !== "null") return parsed.schoolId;
+        }
+        if (safeStorage.getItem("s6_isSchoolVerified") === "true" && loadLocalAcademyStudentProfile()) {
+          return "general";
         }
         return null;
       } catch {
@@ -860,18 +884,23 @@ export default function App() {
       if (hasLoggedOut) return false;
 
       const primary = getPrimaryUserSession();
-      if (primary && primary.code && primary.schoolId && primary.schoolId !== "general" && primary.schoolId !== "null") {
+      if (primary && (primary.code || primary.role === "teacher") && (isRealSchoolId(primary.schoolId) || isAcademySchoolId(primary.schoolId))) {
         return true;
       }
 
       const saved = safeStorage.getItem("s6_isSchoolVerified");
       const savedSchool = safeStorage.getItem("s6_selectedSchoolId");
-      if (saved === "true" && savedSchool && savedSchool !== "general" && savedSchool !== "null") {
-        const cachedProfileStr = safeStorage.getItem("bayraq_cached_user_profile") || safeStorage.getItem("bairaq_cached_auth_user");
-        if (cachedProfileStr) {
-          const cached = typeof cachedProfileStr === "string" ? JSON.parse(cachedProfileStr) : cachedProfileStr;
-          if (cached && (cached.studentCode || cached.code || cached.teacherId || cached.role === "admin" || cached.role === "developer")) {
-            return true;
+      if (saved === "true" && savedSchool && savedSchool !== "null") {
+        if (isAcademySchoolId(savedSchool) && loadLocalAcademyStudentProfile()) {
+          return true;
+        }
+        if (savedSchool !== "general") {
+          const cachedProfileStr = safeStorage.getItem("bayraq_cached_user_profile") || safeStorage.getItem("bairaq_cached_auth_user");
+          if (cachedProfileStr) {
+            const cached = typeof cachedProfileStr === "string" ? JSON.parse(cachedProfileStr) : cachedProfileStr;
+            if (cached && (cached.studentCode || cached.code || cached.teacherId || cached.role === "admin" || cached.role === "developer")) {
+              return true;
+            }
           }
         }
       }
@@ -1344,21 +1373,21 @@ export default function App() {
       const stored = safeStorage.getItem("s6_cached_teacher_data");
       if (stored && activeRole === "teacher") {
         const parsed = JSON.parse(stored);
-        if (parsed && (parsed.name || parsed.id || parsed.code) && isRealSchoolId(parsed.schoolId)) {
+        if (parsed && (parsed.name || parsed.id || parsed.code) && (isRealSchoolId(parsed.schoolId) || isAcademySchoolId(parsed.schoolId))) {
           return parsed;
         }
       }
       const authUserRaw = safeStorage.getItem("bayraq_custom_auth_user") || localStorage.getItem("bairaq_cached_auth_user");
       if (authUserRaw) {
         const authUser = JSON.parse(authUserRaw);
-        if (authUser && (authUser.role === "teacher" || authUser.role === "TEACHER") && isRealSchoolId(authUser.schoolId)) {
+        if (authUser && (authUser.role === "teacher" || authUser.role === "TEACHER") && (isRealSchoolId(authUser.schoolId) || isAcademySchoolId(authUser.schoolId))) {
           return authUser;
         }
       }
       const cachedProfile = safeStorage.getItem("bayraq_cached_user_profile");
       if (cachedProfile) {
         const prof = JSON.parse(cachedProfile);
-        if (prof && (prof.role === "teacher" || prof.role === "TEACHER") && isRealSchoolId(prof.schoolId)) {
+        if (prof && (prof.role === "teacher" || prof.role === "TEACHER") && (isRealSchoolId(prof.schoolId) || isAcademySchoolId(prof.schoolId))) {
           return prof;
         }
       }
@@ -1377,12 +1406,25 @@ export default function App() {
     } catch {}
   }, [loggedInTeacher, portalType, userProfile?.role]);
 
-  // Determine if the current session has an identified, verified school and role
+  // Determine if the current session has an identified, verified school (or Bayraq Academy) and role
   const isRoleRecognized = useMemo(() => {
-    if (!isSchoolVerified) return false;
-    if (!selectedSchoolId || selectedSchoolId === "general" || selectedSchoolId === "null") return false;
+    const localAcademyStudent = loadLocalAcademyStudentProfile();
+    const isAcademySession =
+      isAcademySchoolId(selectedSchoolId) ||
+      isAcademySchoolId(loggedInTeacher?.schoolId) ||
+      isAcademySchoolId(verifiedStudentInfo?.schoolId) ||
+      String(loggedInTeacher?.code || "").toUpperCase().startsWith("PROF-") ||
+      String(loggedInTeacher?.id || "").startsWith("tch_acad_") ||
+      String(verifiedStudentInfo?.code || "").toUpperCase().startsWith("ACAD-") ||
+      (Boolean(localAcademyStudent) && (isAcademySchoolId(selectedSchoolId) || isSchoolVerified));
+
+    if (!isSchoolVerified && !(Boolean(localAcademyStudent) && isAcademySchoolId(selectedSchoolId))) {
+      return false;
+    }
+    if ((!selectedSchoolId && !isAcademySession) || selectedSchoolId === "null") return false;
+    if (selectedSchoolId === "general" && !isAcademySession) return false;
     
-    const role = userProfile?.role || portalType;
+    const role = portalType || userProfile?.role;
     if (!role || role === "guest") return false;
 
     const hasIdent = Boolean(
@@ -1391,6 +1433,8 @@ export default function App() {
       userProfile?.teacherId ||
       loggedInTeacher ||
       verifiedStudentInfo?.code ||
+      verifiedStudentInfo?.id ||
+      (isAcademySession && localAcademyStudent) ||
       role === "admin" ||
       role === "admin-boys" ||
       role === "admin-girls" ||
@@ -1778,9 +1822,10 @@ export default function App() {
         }
 
         const canonicalSchool = normalizeCanonicalSchoolId(currentUser.schoolId);
-        if (isRealSchoolId(canonicalSchool)) {
-          setSelectedSchoolId(canonicalSchool);
-          safeStorage.setItem("s6_selectedSchoolId", canonicalSchool);
+        if (isRealSchoolId(canonicalSchool) || (isAcademySchoolId(canonicalSchool) && (currentUser.code || currentUser.role === "teacher"))) {
+          const targetId = isAcademySchoolId(canonicalSchool) ? "general" : canonicalSchool;
+          setSelectedSchoolId(targetId);
+          safeStorage.setItem("s6_selectedSchoolId", targetId);
           setIsSchoolVerified(true);
           safeStorage.setItem("s6_isSchoolVerified", "true");
         } else if (currentUser.role === "developer" || currentUser.role === "superadmin" || currentUser.email?.toLowerCase() === 'mntzralghanm527@gmail.com') {
@@ -1979,17 +2024,22 @@ export default function App() {
               setIsSchoolVerified(true);
             }
           } else if (profileData.role === "student" || (!profileData.role && profileData.studentCode)) {
-            setPortalType("student");
-            setLoggedInTeacher(null);
-            safeStorage.removeItem("s6_cached_teacher_data");
-            safeStorage.setItem("bayraq_user_role", "student");
-            if (profileData.grade) {
-              setSelectedStudentGrade(profileData.grade);
-            }
-            if (hasRealProfileSchool) {
-              setSelectedSchoolId(canonicalProfileSchool);
-              safeStorage.setItem("s6_selectedSchoolId", canonicalProfileSchool);
-              setIsSchoolVerified(true);
+            const activeSessionRole = getPrimaryUserSession()?.role || safeStorage.getItem("bayraq_user_role");
+            const keepTeacherSession = activeSessionRole === "teacher" && Boolean(loggedInTeacher);
+            if (!keepTeacherSession) {
+              setPortalType("student");
+              setLoggedInTeacher(null);
+              safeStorage.removeItem("s6_cached_teacher_data");
+              safeStorage.setItem("bayraq_user_role", "student");
+              if (profileData.grade) {
+                setSelectedStudentGrade(profileData.grade);
+              }
+              if (hasRealProfileSchool || (isAcademySchoolId(canonicalProfileSchool) && (profileData.studentCode || loadLocalAcademyStudentProfile()))) {
+                const targetSch = isAcademySchoolId(canonicalProfileSchool) ? "general" : canonicalProfileSchool;
+                setSelectedSchoolId(targetSch);
+                safeStorage.setItem("s6_selectedSchoolId", targetSch);
+                setIsSchoolVerified(true);
+              }
             }
           } else if (profileData.role === "developer" || profileData.role === "dev" || profileData.role === "superadmin") {
             const savedRole = safeStorage.getItem("bayraq_user_role");
@@ -2624,6 +2674,107 @@ export default function App() {
     setHubResetKey(prev => prev + 1);
   }, []);
 
+  const handleDashboardNavigation = useCallback(() => {
+    const isAdmin =
+      portalType === "admin-boys" ||
+      portalType === "admin-girls" ||
+      (userProfile?.role === "admin" && portalType !== "parent");
+    if (isAdmin) {
+      if (!isRoleRecognized) {
+        setActiveSection("mayadeen");
+        setIsChoosingSchool(true);
+        return;
+      }
+      setIsChoosingSchool(false);
+      setActiveSection("admin-hub");
+      return;
+    }
+
+    if (portalType === "parent" || userProfile?.role === "parent") {
+      if (!isRoleRecognized) {
+        setActiveSection("mayadeen");
+        setIsChoosingSchool(true);
+        return;
+      }
+      if (activeSection === "school-content" && portalType === "parent") {
+        handleHomeNavigation();
+      } else {
+        setIsChoosingSchool(false);
+        setActiveSection("school-content");
+        setPortalType("parent");
+      }
+      return;
+    }
+
+    if (portalType === "teacher" || userProfile?.role === "teacher") {
+      const isAcadTeacher =
+        isAcademySchoolId(loggedInTeacher?.schoolId) ||
+        String(loggedInTeacher?.id || "").startsWith("tch_acad_") ||
+        String(loggedInTeacher?.code || "").toUpperCase().startsWith("PROF-");
+      const targetTeacherSchool =
+        (isAcadTeacher ? "general" : selectedSchoolId) ||
+        loggedInTeacher?.schoolId ||
+        "";
+      if (!isRoleRecognized || !targetTeacherSchool) {
+        setActiveSection("mayadeen");
+        setIsChoosingSchool(true);
+        return;
+      }
+      setSelectedSchoolId(targetTeacherSchool);
+      safeStorage.setItem("s6_selectedSchoolId", targetTeacherSchool);
+      setIsSchoolVerified(true);
+      safeStorage.setItem("s6_isSchoolVerified", "true");
+      setPortalType("teacher");
+      setIsChoosingSchool(false);
+      setActiveSection("school-content");
+      return;
+    }
+
+    const localAcad = loadLocalAcademyStudentProfile();
+    const hasVerifiedStudent = Boolean(
+      verifiedStudentInfo?.code ||
+      verifiedStudentInfo?.id ||
+      (isRealSchoolId(userProfile?.schoolId) && userProfile?.studentCode)
+    );
+    if (!hasVerifiedStudent && localAcad) {
+      setSelectedSchoolId("general");
+      safeStorage.setItem("s6_selectedSchoolId", "general");
+      setIsSchoolVerified(false);
+      safeStorage.setItem("s6_isSchoolVerified", "false");
+      setPortalType("student");
+      setIsChoosingSchool(false);
+      setActiveSection("school-content");
+      return;
+    }
+
+    const targetSchool =
+      selectedSchoolId ||
+      verifiedStudentInfo?.schoolId ||
+      userProfile?.schoolId ||
+      "";
+    if (!isRoleRecognized || !targetSchool || (!isRealSchoolId(targetSchool) && !isAcademySchoolId(targetSchool))) {
+      setActiveSection("mayadeen");
+      setIsChoosingSchool(true);
+      return;
+    }
+    setSelectedSchoolId(targetSchool);
+    safeStorage.setItem("s6_selectedSchoolId", targetSchool);
+    setIsSchoolVerified(true);
+    safeStorage.setItem("s6_isSchoolVerified", "true");
+    setPortalType("student");
+    setIsChoosingSchool(false);
+    setActiveSection("school-content");
+  }, [
+    portalType,
+    userProfile,
+    isRoleRecognized,
+    activeSection,
+    handleHomeNavigation,
+    loggedInTeacher,
+    selectedSchoolId,
+    verifiedStudentInfo,
+  ]);
+
   const [isChoosingSchool, setIsChoosingSchool] = useState<boolean>(() => {
     try {
       const hasLoggedOut = safeStorage.getItem("s6_user_logged_out") === "true";
@@ -2632,9 +2783,15 @@ export default function App() {
       const primary = getPrimaryUserSession();
       const savedSchool = safeStorage.getItem("s6_selectedSchoolId");
       const isVerifiedSaved = safeStorage.getItem("s6_isSchoolVerified") === "true";
+      const hasValidAcademySession = Boolean(
+        isVerifiedSaved &&
+        (isAcademySchoolId(primary?.schoolId) || isAcademySchoolId(savedSchool)) &&
+        (primary?.code || primary?.role === "teacher" || loadLocalAcademyStudentProfile())
+      );
       const hasValidSchool = Boolean(
         (primary?.schoolId && primary.schoolId !== "general" && primary.schoolId !== "null") ||
-        (savedSchool && savedSchool !== "general" && savedSchool !== "null")
+        (savedSchool && savedSchool !== "general" && savedSchool !== "null") ||
+        hasValidAcademySession
       );
       const hasCodeOrRole = Boolean(
         primary?.code ||
@@ -2642,7 +2799,8 @@ export default function App() {
         primary?.role === "admin-boys" ||
         primary?.role === "admin-girls" ||
         primary?.role === "admin" ||
-        primary?.role === "developer"
+        primary?.role === "developer" ||
+        hasValidAcademySession
       );
 
       // Direct unverified users immediately to choosing a school in mayadeen
@@ -2733,6 +2891,7 @@ export default function App() {
           userProfile={userProfile}
           isSchoolVerified={isSchoolVerified}
           isRoleRecognized={isRoleRecognized}
+          portalRole={portalType || userProfile?.role}
           notifications={memoizedNotifications}
           onBack={() => {
             setIsChoosingSchool(false);
@@ -2741,6 +2900,7 @@ export default function App() {
             setPortalType("student");
           }}
           onNavigateHome={handleHomeNavigation}
+          onNavigateDashboard={handleDashboardNavigation}
           onNavigateHallOfFame={() => {
             setIsChoosingSchool(false);
             setActiveSection("hall-of-fame");
@@ -2751,7 +2911,7 @@ export default function App() {
           onSelectSchool={(id) => {
             const canonicalTarget = normalizeCanonicalSchoolId(id) || id;
             setSelectedSchoolId(canonicalTarget);
-            setIsSchoolVerified(false); // Reset verification state until verified for target school
+            setIsSchoolVerified(false);
             safeStorage.setItem("s6_isSchoolVerified", "false");
             safeStorage.setItem("s6_selectedSchoolId", canonicalTarget);
             setIsChoosingSchool(false);
@@ -2782,6 +2942,7 @@ export default function App() {
         const institutionName = isDevUserActive
           ? (currentSchool?.name || (isRealSchoolId(selectedSchoolId) ? getOfficialSchoolName(selectedSchoolId!) : "منظومة بيرق التعليمية (الإدارة العامة)"))
           : (currentSchool?.name ||
+             (isAcademySchoolId(activeTargetSchoolId) ? "أكاديمية بيرق الرقمية" : "") ||
              (verifiedStudentInfo?.schoolName && verifiedStudentInfo.schoolName !== "أكاديمية بيرق الرقمية" ? verifiedStudentInfo.schoolName : "") ||
              (loggedInTeacher?.schoolName && loggedInTeacher.schoolName !== "أكاديمية بيرق الرقمية" ? loggedInTeacher.schoolName : "") ||
              (userProfile?.schoolName && userProfile?.schoolName !== "أكاديمية بيرق الرقمية" ? userProfile.schoolName : "") ||
@@ -3199,14 +3360,27 @@ export default function App() {
               <BayraqAcademyHub
                 onVerify={handleAccessVerify}
                 onBack={() => {
+                  const primary = getPrimaryUserSession();
+                  if (loggedInTeacher && (isAcademySchoolId(loggedInTeacher.schoolId) || String(loggedInTeacher.code || "").toUpperCase().startsWith("PROF-") || String(loggedInTeacher.id || "").startsWith("tch_acad_"))) {
+                    setSelectedSchoolId("general");
+                    setIsSchoolVerified(true);
+                    safeStorage.setItem("s6_selectedSchoolId", "general");
+                    safeStorage.setItem("s6_isSchoolVerified", "true");
+                  } else if (primary && (isRealSchoolId(primary.schoolId) || (isAcademySchoolId(primary.schoolId) && primary.code))) {
+                    setSelectedSchoolId(primary.schoolId);
+                    setIsSchoolVerified(true);
+                    safeStorage.setItem("s6_selectedSchoolId", primary.schoolId);
+                    safeStorage.setItem("s6_isSchoolVerified", "true");
+                  } else if (!loadLocalAcademyStudentProfile() && !verifiedStudentInfo) {
+                    setSelectedSchoolId(null);
+                    safeStorage.removeItem("s6_selectedSchoolId");
+                    safeStorage.removeItem("s6_preferred_school");
+                  }
                   setActiveSection("mayadeen");
-                  setSelectedSchoolId(null);
-                  safeStorage.removeItem("s6_selectedSchoolId");
-                  safeStorage.removeItem("s6_preferred_school");
                 }}
                 isVerifying={isVerifying}
-                isStudentAuthenticated={Boolean(verifiedStudentInfo || loggedInTeacher)}
-                studentInfo={verifiedStudentInfo || loggedInTeacher}
+                isStudentAuthenticated={Boolean(verifiedStudentInfo)}
+                studentInfo={verifiedStudentInfo}
                 onLogout={() => {
                   clearPrimaryUserSession();
                   setVerifiedStudentInfo(null);
@@ -3219,6 +3393,7 @@ export default function App() {
                   safeStorage.removeItem("bayraq_cached_user_profile");
                   safeStorage.removeItem("s6_portalType");
                   safeStorage.removeItem("bayraq_user_role");
+                  setActiveSection("mayadeen");
                 }}
               />
             );
@@ -3425,11 +3600,6 @@ export default function App() {
             <BayraqAcademyHub
               onVerify={handleAccessVerify}
               onBack={() => {
-                setIsSchoolVerified(false);
-                setSelectedSchoolId(null);
-                safeStorage.setItem("s6_isSchoolVerified", "false");
-                safeStorage.removeItem("s6_selectedSchoolId");
-                safeStorage.removeItem("s6_preferred_school");
                 setActiveSection("mayadeen");
               }}
               isVerifying={isVerifying}
@@ -3447,6 +3617,7 @@ export default function App() {
                 safeStorage.removeItem("bayraq_cached_user_profile");
                 safeStorage.removeItem("s6_portalType");
                 safeStorage.removeItem("bayraq_user_role");
+                setActiveSection("mayadeen");
               }}
             />
           );
@@ -3625,6 +3796,9 @@ export default function App() {
               language={settings.language}
               user={user}
               userProfile={userProfile}
+              isSchoolVerified={isSchoolVerified}
+              isRoleRecognized={isRoleRecognized}
+              portalRole={portalType || userProfile?.role}
               notifications={memoizedNotifications}
               onBack={() => {
                 setIsChoosingSchool(false);
@@ -3632,6 +3806,11 @@ export default function App() {
                 safeStorage.removeItem("bayraq_user_role");
               }}
               onNavigateHome={handleHomeNavigation}
+              onNavigateDashboard={handleDashboardNavigation}
+              onNavigateHallOfFame={() => {
+                setIsChoosingSchool(false);
+                setActiveSection("hall-of-fame");
+              }}
               onSelectSchool={(id) => {
                 const canonicalTarget = normalizeCanonicalSchoolId(id) || id;
                 safeStorage.setItem("s6_selectedSchoolId", canonicalTarget);
@@ -3680,6 +3859,7 @@ export default function App() {
         const institutionName = isDevUserActive
           ? (currentSchool?.name || (isRealSchoolId(selectedSchoolId) ? getOfficialSchoolName(selectedSchoolId!) : "منظومة بيرق التعليمية (الإدارة العامة)"))
           : (currentSchool?.name ||
+             (isAcademySchoolId(activeHubSchoolId) ? "أكاديمية بيرق الرقمية" : "") ||
              (verifiedStudentInfo?.schoolName && verifiedStudentInfo.schoolName !== "أكاديمية بيرق الرقمية" ? verifiedStudentInfo.schoolName : "") ||
              (loggedInTeacher?.schoolName && loggedInTeacher.schoolName !== "أكاديمية بيرق الرقمية" ? loggedInTeacher.schoolName : "") ||
              (userProfile?.schoolName && userProfile?.schoolName !== "أكاديمية بيرق الرقمية" ? userProfile.schoolName : "") ||
@@ -5007,6 +5187,9 @@ export default function App() {
             language={settings.language}
             user={user}
             userProfile={userProfile}
+            isSchoolVerified={isSchoolVerified}
+            isRoleRecognized={isRoleRecognized}
+            portalRole={portalType || userProfile?.role}
             notifications={memoizedNotifications}
             onBack={() => {
               setIsChoosingSchool(false);
@@ -5015,6 +5198,7 @@ export default function App() {
               setPortalType("student");
             }}
             onNavigateHome={handleHomeNavigation}
+            onNavigateDashboard={handleDashboardNavigation}
             onNavigateHallOfFame={() => {
               setIsChoosingSchool(false);
               setActiveSection("hall-of-fame");
@@ -5809,10 +5993,11 @@ export default function App() {
             )}
           </AnimatePresence>
 
-          {/* Universal Mobile Bottom Tab Bar - Floating Minimal */}
+          {/* Universal Mobile Bottom Tab Bar - Floating Minimal (SchoolSelection has its own bar on mayadeen) */}
           {user &&
             activeSection !== "admin-hub" &&
-            (activeSection === "hub" || activeSection === "hall-of-fame" || activeSection === "mayadeen" || isChoosingSchool) && (
+            !isChoosingSchool &&
+            (activeSection === "hub" || activeSection === "hall-of-fame") && (
               <div 
                 style={{ paddingBottom: "calc(max(env(safe-area-inset-bottom, 0px), 18px) + 0.75rem)" }}
                 className="fixed bottom-0 left-0 right-0 z-[60] px-6 pt-2 bg-gradient-to-t from-[#02050F] via-[#02050F]/80 to-transparent pointer-events-none flex justify-center"
@@ -5904,16 +6089,7 @@ export default function App() {
                     </button>
                   ) : (portalType === "teacher" || userProfile?.role === "teacher") ? (
                     <button
-                      onClick={() => {
-                        if (!isRoleRecognized) {
-                          setActiveSection("mayadeen");
-                          setIsChoosingSchool(true);
-                          return;
-                        }
-                        setPortalType("teacher");
-                        setActiveSection("school-content");
-                        setIsChoosingSchool(false);
-                      }}
+                      onClick={handleDashboardNavigation}
                       className={`flex-1 flex flex-col justify-center items-center h-full transition-all duration-300 ${activeSection === "school-content" && portalType === "teacher" && !isChoosingSchool ? "text-[#fbbf24]" : "text-white/30 hover:text-white/60"}`}
                       title="لوحة الأستاذ"
                     >
@@ -5929,24 +6105,7 @@ export default function App() {
                     </button>
                   ) : (
                     <button
-                      onClick={() => {
-                        if (!isRoleRecognized) {
-                          setActiveSection("mayadeen");
-                          setIsChoosingSchool(true);
-                          return;
-                        }
-                        let targetSchool = selectedSchoolId || verifiedStudentInfo?.schoolId || userProfile?.schoolId;
-                        if (!targetSchool || !isRealSchoolId(targetSchool)) {
-                          setActiveSection("mayadeen");
-                          setIsChoosingSchool(true);
-                          return;
-                        }
-                        setSelectedSchoolId(targetSchool);
-                        safeStorage.setItem("s6_selectedSchoolId", targetSchool);
-                        setPortalType("student");
-                        setIsChoosingSchool(false);
-                        setActiveSection("school-content");
-                      }}
+                      onClick={handleDashboardNavigation}
                       className={`flex-1 flex flex-col justify-center items-center h-full transition-all duration-300 ${activeSection === "school-content" && portalType !== "parent" && portalType !== "teacher" ? "text-cyan-400" : "text-white/30 hover:text-white/60"}`}
                       title="لوحة الطالب"
                     >

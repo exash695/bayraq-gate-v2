@@ -25,6 +25,9 @@ import {
   Square,
   RotateCcw,
   Volume2,
+  Image as ImageIcon,
+  X,
+  ZoomIn,
 } from "lucide-react";
 import { VerticalScrollPicker } from "./VerticalScrollPicker";
 import { useSchoolPlatform } from "./SchoolPlatformContext";
@@ -59,9 +62,25 @@ export const TeacherControlAnnouncementsTab: React.FC = () => {
   const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null);
   const [recordingTime, setRecordingTime] = useState(0);
   const [isUploadingAudio, setIsUploadingAudio] = useState(false);
+  const [announcementImageFile, setAnnouncementImageFile] = useState<File | null>(null);
+  const [announcementImagePreview, setAnnouncementImagePreview] = useState<string | null>(null);
+  const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<any>(null);
+
+  const handleSelectAnnouncementImage = (file: File | null) => {
+    if (announcementImagePreview) {
+      URL.revokeObjectURL(announcementImagePreview);
+    }
+    if (!file) {
+      setAnnouncementImageFile(null);
+      setAnnouncementImagePreview(null);
+      return;
+    }
+    setAnnouncementImageFile(file);
+    setAnnouncementImagePreview(URL.createObjectURL(file));
+  };
 
   const startRecording = async () => {
     try {
@@ -142,6 +161,26 @@ export const TeacherControlAnnouncementsTab: React.FC = () => {
 
   return (
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  {lightboxImageUrl && (
+                    <div
+                      onClick={() => setLightboxImageUrl(null)}
+                      className="fixed inset-0 z-[9999] bg-black/90 backdrop-blur-md flex items-center justify-center p-4"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setLightboxImageUrl(null)}
+                        className="absolute top-5 left-5 w-11 h-11 rounded-full bg-white/10 hover:bg-rose-500 text-white flex items-center justify-center transition-all cursor-pointer"
+                      >
+                        <X size={22} />
+                      </button>
+                      <img
+                        src={lightboxImageUrl}
+                        alt="صورة الإعلان"
+                        onClick={(e) => e.stopPropagation()}
+                        className="max-w-full max-h-[88vh] rounded-2xl object-contain border border-white/15 shadow-2xl"
+                      />
+                    </div>
+                  )}
                   {/* Left Col: Broadcast Message */}
                   <div className="lg:col-span-2 space-y-4">
                     <div className="bg-[#0E152D]/60 border border-white/5 p-6 rounded-2xl space-y-4">
@@ -285,6 +324,55 @@ export const TeacherControlAnnouncementsTab: React.FC = () => {
                         )}
                       </div>
 
+                      {/* Image Attachment for Teacher Announcements */}
+                      <div className="bg-purple-950/20 border border-purple-500/20 rounded-xl p-3 space-y-2 text-right" dir="rtl">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-black text-purple-300 flex items-center gap-1.5">
+                            <ImageIcon size={14} className="text-purple-400" />
+                            <span>إرفاق صورة كإعلان 🖼️ (اختياري)</span>
+                          </span>
+                          {announcementImageFile && (
+                            <span className="text-[9px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                              تم إرفاق صورة ✓
+                            </span>
+                          )}
+                        </div>
+
+                        {announcementImagePreview ? (
+                          <div className="relative rounded-xl overflow-hidden bg-black/40 border border-purple-500/25 p-2">
+                            <button
+                              type="button"
+                              onClick={() => handleSelectAnnouncementImage(null)}
+                              className="absolute top-3 left-3 w-7 h-7 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white flex items-center justify-center shadow-md cursor-pointer z-10"
+                              title="إزالة الصورة"
+                            >
+                              <X size={14} />
+                            </button>
+                            <img
+                              src={announcementImagePreview}
+                              alt="معاينة صورة الإعلان"
+                              className="w-full max-h-48 object-contain rounded-lg"
+                            />
+                            <p className="text-[10px] text-purple-200 font-bold mt-1.5 truncate">{announcementImageFile?.name}</p>
+                          </div>
+                        ) : (
+                          <label className="w-full py-2 px-3 bg-purple-600/20 hover:bg-purple-600/30 text-purple-200 border border-purple-500/30 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer">
+                            <ImageIcon size={14} className="text-purple-400" />
+                            <span>انقر لاختيار صورة وإرفاقها كإعلان</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0] || null;
+                                if (f) handleSelectAnnouncementImage(f);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                        )}
+                      </div>
+
                       <div className="space-y-1.5 p-3 bg-white/[0.02] border border-white/5 rounded-2xl">
                         <label className="text-[10px] text-purple-300 font-extrabold block text-center">
                           تحديد مـدة بقاء الإعـلان وتوقيت الاختفاء الـتلقائي ⏱️
@@ -336,24 +424,28 @@ export const TeacherControlAnnouncementsTab: React.FC = () => {
                         </div>
 
                         <button
-                          disabled={isUploadingAudio || (!announcementText.trim() && !audioBlob)}
+                          disabled={isUploadingAudio || (!announcementText.trim() && !audioBlob && !announcementImageFile)}
                           onClick={async () => {
-                            if (!announcementText.trim() && !audioBlob) {
+                            if (!announcementText.trim() && !audioBlob && !announcementImageFile) {
                               showToast(
-                                "يرجى كتابة نص الإعلان أو تسجيل بصمة صوتية أولاً",
+                                "يرجى كتابة نص الإعلان أو تسجيل بصمة صوتية أو إرفاق صورة أولاً",
                                 "error",
                               );
                               return;
                             }
                             const tName = teacherData?.name || "أستاذ المادة";
                             const tSubject = teacherData?.subject || "مادة عامة";
-                            const baseText = announcementText.trim() || "بصمة صوتية مسجلة من أستاذ المادة 🎙️";
+                            const baseText =
+                              announcementText.trim() ||
+                              (announcementImageFile && audioBlob
+                                ? "إعلان صوتي ومصوّر من أستاذ المادة 🎙️🖼️"
+                                : announcementImageFile
+                                  ? "إعلان مصوّر من أستاذ المادة 🖼️"
+                                  : "بصمة صوتية مسجلة من أستاذ المادة 🎙️");
                             const formattedMessage = `📢 [الأستاذ ${tName} - مادة ${tSubject}]: ${baseText}`;
 
                             const durationHours = (announcementDays * 24) + announcementHours || 1;
                             const expiryDateMs = Date.now() + durationHours * 3600 * 1000;
-
-                            const secObj = (teacherAssignedSections || []).find((s: any) => s.name === selectedTeacherClass);
 
                             const targetSectionsList = isAllSections
                               ? (teacherAssignedSections || []).map((s: any) => s.name).filter(Boolean)
@@ -365,8 +457,12 @@ export const TeacherControlAnnouncementsTab: React.FC = () => {
 
                             try {
                               let finalAudioUrl: string | undefined = undefined;
-                              if (audioBlob) {
+                              let finalImageUrl: string | undefined = undefined;
+                              if (audioBlob || announcementImageFile) {
                                 setIsUploadingAudio(true);
+                              }
+
+                              if (audioBlob) {
                                 try {
                                   const audioFile = new File([audioBlob], `teacher_voice_${Date.now()}.webm`, { type: audioBlob.type || 'audio/webm' });
                                   finalAudioUrl = await uploadFileToR2(audioFile);
@@ -382,8 +478,26 @@ export const TeacherControlAnnouncementsTab: React.FC = () => {
                                     reader.readAsDataURL(audioBlob);
                                   });
                                 }
-                                setIsUploadingAudio(false);
                               }
+
+                              if (announcementImageFile) {
+                                try {
+                                  finalImageUrl = await uploadFileToR2(announcementImageFile);
+                                } catch (uploadImgErr) {
+                                  console.warn("Upload image notice:", uploadImgErr);
+                                }
+
+                                if (!finalImageUrl || (!finalImageUrl.startsWith('http') && !finalImageUrl.startsWith('/'))) {
+                                  finalImageUrl = await new Promise<string>((res) => {
+                                    const reader = new FileReader();
+                                    reader.onloadend = () => res((reader.result as string) || '');
+                                    reader.onerror = () => res('');
+                                    reader.readAsDataURL(announcementImageFile);
+                                  });
+                                }
+                              }
+
+                              setIsUploadingAudio(false);
 
                               const broadcastId = `br_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
                               const broadcastPayload = {
@@ -402,6 +516,7 @@ export const TeacherControlAnnouncementsTab: React.FC = () => {
                                 targetLocation: 'ticker',
                                 isCentralPlatform: false,
                                 audioUrl: finalAudioUrl || null,
+                                imageUrl: finalImageUrl || null,
                                 expiryDate: expiryDateMs,
                                 timestamp: serverTimestamp(),
                                 timestampMs: Date.now()
@@ -424,6 +539,7 @@ export const TeacherControlAnnouncementsTab: React.FC = () => {
                                   durationHours: durationHours,
                                   expiryDate: expiryDateMs,
                                   audioUrl: finalAudioUrl,
+                                  imageUrl: finalImageUrl,
                                   targetLocation: 'ticker'
                                 } as any);
                               } catch (apiErr) {
@@ -439,19 +555,21 @@ export const TeacherControlAnnouncementsTab: React.FC = () => {
                               }
 
                               showToast(
-                                `تم بث ونشر الإعلان ${finalAudioUrl ? "مع البصمة الصوتية" : ""} فوراً إلى (${targetLabel})! 📡`,
+                                `تم بث ونشر الإعلان ${finalImageUrl ? "مع الصورة" : finalAudioUrl ? "مع البصمة الصوتية" : ""} فوراً إلى (${targetLabel})! 📡`,
                                 "success",
                               );
                               setAnnouncementText("");
                               resetRecording();
+                              handleSelectAnnouncementImage(null);
                             } catch (e) {
+                              setIsUploadingAudio(false);
                               console.error("Error creating broadcast:", e);
                               showToast("حدث خطأ أثناء بث الإعلان", "error");
                             }
                           }}
                           className="px-5 py-2.5 bg-purple-600 hover:bg-purple-500 text-white font-black text-xs rounded-xl transition-all shadow-[0_0_15px_rgba(147,51,234,0.1)] cursor-pointer disabled:opacity-40"
                         >
-                          {isUploadingAudio ? "جاري معالجة الصوت والرفع..." : "إرسال وبث الآن 📡"}
+                          {isUploadingAudio ? "جاري معالجة المرفق والرفع..." : "إرسال وبث الآن 📡"}
                         </button>
                       </div>
                     </div>
@@ -496,6 +614,7 @@ export const TeacherControlAnnouncementsTab: React.FC = () => {
                             }
 
                             const itemAudioUrl = item.audioUrl || item.audio_url || item.audio;
+                            const itemImageUrl = item.imageUrl || item.image_url || item.image || item.mediaUrl || item.media_url;
 
                             return (
                               <div
@@ -511,6 +630,26 @@ export const TeacherControlAnnouncementsTab: React.FC = () => {
                                   <span className="text-[11px] font-black text-rose-300 block leading-relaxed">
                                     {item.message}
                                   </span>
+
+                                  {/* Attached Image in Teacher Broadcast Log */}
+                                  {itemImageUrl && (
+                                    <div className="mt-2 relative rounded-xl overflow-hidden bg-black/50 border border-purple-500/25 max-w-md group">
+                                      <img
+                                        src={itemImageUrl}
+                                        alt="صورة الإعلان"
+                                        onClick={() => setLightboxImageUrl(itemImageUrl)}
+                                        className="w-full max-h-52 object-contain cursor-zoom-in"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => setLightboxImageUrl(itemImageUrl)}
+                                        className="absolute bottom-2 left-2 px-2 py-1 rounded-lg bg-black/75 text-white text-[10px] font-bold flex items-center gap-1 border border-white/15 cursor-pointer"
+                                      >
+                                        <ZoomIn size={11} />
+                                        <span>تكبير</span>
+                                      </button>
+                                    </div>
+                                  )}
 
                                   {/* Audio Player in Teacher Broadcast Log */}
                                   {itemAudioUrl && (

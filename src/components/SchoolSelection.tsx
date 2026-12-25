@@ -25,7 +25,10 @@ import {
   Tv,
   Check,
   Lock,
-  Clock
+  Clock,
+  LayoutGrid,
+  Shield,
+  UserCircle
 } from 'lucide-react';
 
 import { safeStorage } from '../lib/storage';
@@ -47,6 +50,8 @@ interface SchoolSelectionProps {
   notifications?: any[];
   isSchoolVerified?: boolean;
   isRoleRecognized?: boolean;
+  portalRole?: string;
+  onNavigateDashboard?: () => void;
 }
 
 interface SchoolThemeConfig {
@@ -340,7 +345,9 @@ export const SchoolSelection: React.FC<SchoolSelectionProps> = ({
   onOpenNotifications,
   notifications = [],
   isSchoolVerified = false,
-  isRoleRecognized
+  isRoleRecognized,
+  portalRole,
+  onNavigateDashboard
 }) => {
   const appLogo = useAppLogo();
   const [apiSchools, setApiSchools] = useState<SchoolRecord[]>([]);
@@ -893,7 +900,7 @@ export const SchoolSelection: React.FC<SchoolSelectionProps> = ({
                   />
 
                   {/* Left Side: School Cover Image */}
-                  <div className={`absolute top-0 bottom-0 left-0 w-[38%] sm:w-[42%] md:w-[45%] overflow-hidden pointer-events-none flex items-center justify-center ${isSuspended ? 'grayscale-[50%] opacity-60' : isAcademy ? 'grayscale-[35%] opacity-75' : ''}`}>
+                  <div className={`absolute top-0 bottom-0 left-0 w-[38%] sm:w-[42%] md:w-[45%] overflow-hidden pointer-events-none flex items-center justify-center ${isSuspended ? 'grayscale-[50%] opacity-60' : ''}`}>
                     <SchoolCardCoverImage
                       schoolId={school.id}
                       imageUrl={coverUrl}
@@ -925,13 +932,6 @@ export const SchoolSelection: React.FC<SchoolSelectionProps> = ({
                           <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[9px] sm:text-[10px] font-black w-fit">
                             <Lock size={10} className="text-rose-400 shrink-0" />
                             <span className="whitespace-nowrap">معطلة أو مجمدة من قبل المطور</span>
-                          </div>
-                        )}
-
-                        {!isSuspended && isAcademy && (
-                          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[9px] sm:text-[10px] font-black w-fit">
-                            <Lock size={10} className="text-amber-400 shrink-0" />
-                            <span className="whitespace-nowrap">مقفلة حالياً • قريباً</span>
                           </div>
                         )}
 
@@ -970,11 +970,11 @@ export const SchoolSelection: React.FC<SchoolSelectionProps> = ({
                             e.stopPropagation();
                             handleCardClick(school);
                           }}
-                          className="h-6 sm:h-6.5 px-3.5 rounded-full bg-amber-500/20 hover:bg-amber-500/30 active:scale-95 border border-amber-500/40 text-amber-300 font-black text-[10px] sm:text-xs flex items-center gap-1.5 backdrop-blur-md transition-all shadow-sm group/btn"
+                          className="h-6 sm:h-6.5 px-3.5 rounded-full bg-amber-500/20 hover:bg-amber-500/30 active:scale-95 border border-amber-400/40 text-amber-200 font-bold text-[10px] sm:text-xs flex items-center gap-1 backdrop-blur-md transition-all shadow-sm group/btn"
                           id={`btn-enter-school-${school.id}`}
                         >
-                          <Lock size={11} className="text-amber-400" />
-                          <span>مقفلة • قريباً</span>
+                          <span>دخول الأكاديمية</span>
+                          <ChevronLeft size={12} className="text-amber-300 transition-transform group-hover/btn:-translate-x-0.5" />
                         </button>
                       ) : (
                         <button
@@ -1038,19 +1038,59 @@ export const SchoolSelection: React.FC<SchoolSelectionProps> = ({
             </button>
           </div>
 
-          {/* Nav: الفرسان (Hall of Fame - Left in RTL) */}
-          <button
-            onClick={() => {
-              if (onNavigateHallOfFame) {
-                onNavigateHallOfFame();
-              }
-            }}
-            className="flex-1 flex flex-col justify-center items-center h-full text-white/40 hover:text-white/80 transition-all duration-300 group"
-            id="nav-knights-btn"
-          >
-            <Trophy size={20} className="mb-0.5 group-hover:scale-110 transition-transform" />
-            <span className="text-[10px] font-bold">الفرسان</span>
-          </button>
+          {/* Nav: Dashboard (when logged in) OR Knights Hall of Fame (Left in RTL) */}
+          {isRoleRecognized && onNavigateDashboard ? (
+            (() => {
+              const effectiveRole = String(portalRole || userProfile?.role || 'student').toLowerCase();
+              const isAdmin = effectiveRole === 'admin' || effectiveRole === 'admin-boys' || effectiveRole === 'admin-girls';
+              const isParent = effectiveRole === 'parent';
+              const isTeacher = effectiveRole === 'teacher';
+              const label = isAdmin
+                ? 'لوحة الإدارة'
+                : isParent
+                ? 'لوحة ولي الأمر'
+                : isTeacher
+                ? 'لوحة الأستاذ'
+                : 'لوحة الطالب';
+              const colorClass = isAdmin
+                ? 'text-rose-400/80 hover:text-rose-300'
+                : isParent || isTeacher
+                ? 'text-amber-400/85 hover:text-amber-300'
+                : 'text-cyan-400/85 hover:text-cyan-300';
+              return (
+                <button
+                  onClick={onNavigateDashboard}
+                  className={`flex-1 flex flex-col justify-center items-center h-full transition-all duration-300 group ${colorClass}`}
+                  id="nav-dashboard-btn"
+                  title={label}
+                >
+                  {isAdmin ? (
+                    <Shield size={20} className="mb-0.5 group-hover:scale-110 transition-transform" />
+                  ) : isParent ? (
+                    <UserCircle size={20} className="mb-0.5 group-hover:scale-110 transition-transform" />
+                  ) : isTeacher ? (
+                    <LayoutGrid size={20} className="mb-0.5 group-hover:scale-110 transition-transform" />
+                  ) : (
+                    <GraduationCap size={20} className="mb-0.5 group-hover:scale-110 transition-transform" />
+                  )}
+                  <span className="text-[10px] font-bold">{label}</span>
+                </button>
+              );
+            })()
+          ) : (
+            <button
+              onClick={() => {
+                if (onNavigateHallOfFame) {
+                  onNavigateHallOfFame();
+                }
+              }}
+              className="flex-1 flex flex-col justify-center items-center h-full text-white/40 hover:text-white/80 transition-all duration-300 group"
+              id="nav-knights-btn"
+            >
+              <Trophy size={20} className="mb-0.5 group-hover:scale-110 transition-transform" />
+              <span className="text-[10px] font-bold">الفرسان</span>
+            </button>
+          )}
 
         </div>
       </nav>

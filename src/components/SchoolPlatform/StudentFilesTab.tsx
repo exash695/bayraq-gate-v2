@@ -1444,6 +1444,50 @@ export const StudentFilesTab: React.FC<{ disabledModules?: string[], rolePrefix?
                                     )}
                                   </div>
 
+                                  {/* Question Image Attachment */}
+                                  {q.imageUrl && (
+                                    <div className="mb-3 rounded-xl overflow-hidden border border-cyan-500/25 bg-black/40">
+                                      <img
+                                        src={q.imageUrl}
+                                        alt="صورة السؤال"
+                                        onClick={() => window.open(q.imageUrl, '_blank')}
+                                        className="w-full max-h-[260px] object-contain cursor-zoom-in"
+                                      />
+                                    </div>
+                                  )}
+
+                                  {/* Question File Attachment */}
+                                  {q.fileUrl && (
+                                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-fuchsia-500/10 border border-fuchsia-500/25">
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <FileText size={16} className="text-fuchsia-300 shrink-0" />
+                                        <span className="text-xs font-bold text-white truncate">{q.fileName || 'ملف مرفق بالسؤال'}</span>
+                                      </div>
+                                      <div className="flex items-center gap-1.5 shrink-0">
+                                        <a
+                                          href={q.fileUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold flex items-center gap-1"
+                                        >
+                                          <ExternalLink size={12} />
+                                          <span>عرض</span>
+                                        </a>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            downloadDocumentFile(q.fileUrl, q.fileName || 'question-file');
+                                          }}
+                                          className="px-2.5 py-1 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                                        >
+                                          <Download size={12} />
+                                          <span>تحميل</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+
                                   {/* Options (if multiple choice) */}
                                   {q.options && q.options.length > 0 && (
                                     <div className="mt-3 space-y-2 mb-4 bg-black/20 p-3 rounded-xl border border-white/5">
@@ -1552,7 +1596,7 @@ export const StudentFilesTab: React.FC<{ disabledModules?: string[], rolePrefix?
                             </div>
                           </div>
                           
-                          <div className="relative z-10">
+                          <div className="relative z-10 space-y-3">
                             {paper.imageUrl ? (
                               <div 
                                 className="w-full h-32 md:h-48 rounded-xl overflow-hidden bg-white/5 border border-white/10 cursor-pointer hover:border-fuchsia-500/50 transition-all relative shadow-inner"
@@ -1568,10 +1612,47 @@ export const StudentFilesTab: React.FC<{ disabledModules?: string[], rolePrefix?
                                   </div>
                                 </div>
                               </div>
-                            ) : (
+                            ) : !paper.fileUrl ? (
                               <div className="w-full h-32 md:h-48 rounded-xl bg-white/5 border border-white/10 flex flex-col items-center justify-center text-white/20">
                                 <BookOpen size={32} className="mb-2 opacity-50" />
                                 <span className="text-sm font-bold">لا توجد صورة</span>
+                              </div>
+                            ) : null}
+
+                            {paper.fileUrl && (
+                              <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-fuchsia-500/10 border border-fuchsia-500/25">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div className="w-9 h-9 rounded-lg bg-fuchsia-500/20 text-fuchsia-300 flex items-center justify-center shrink-0">
+                                    <FileText size={18} />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="text-xs sm:text-sm font-black text-white truncate">{paper.fileName || `ملف الورقة الامتحانية (${paper.year})`}</p>
+                                    <p className="text-[10px] font-bold text-fuchsia-300/80">ملف مرفق قابل للعرض والتحميل</p>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <a
+                                    href={paper.fileUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+                                  >
+                                    <ExternalLink size={13} />
+                                    <span>عرض</span>
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      downloadDocumentFile(paper.fileUrl, paper.fileName || `exam-paper-${paper.year}`);
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                                  >
+                                    <Download size={13} />
+                                    <span>تحميل</span>
+                                  </button>
+                                </div>
                               </div>
                             )}
                           </div>
