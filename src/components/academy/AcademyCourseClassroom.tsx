@@ -36,6 +36,7 @@ import {
   hasFullCourseAccess,
   hasLectureAccess,
 } from '../../types/academy';
+import { getOrCreateDeviceId } from '../../services/customAuthService';
 
 interface AcademyCourseClassroomProps {
   course: AcademyCourseDoc;
@@ -112,17 +113,26 @@ export const AcademyCourseClassroom: React.FC<AcademyCourseClassroomProps> = ({
       setActivateError('يرجى إدخال كود اشتراك هذه الدورة');
       return;
     }
+    if (!studentId) {
+      setActivateError('يرجى تسجيل اسم الطالب والصف الدراسي أولاً قبل تفعيل الكود');
+      return;
+    }
+    const deviceId = getOrCreateDeviceId();
     setIsRedeeming(true);
     setActivateError('');
     setActivateSuccess('');
     try {
       const res = await fetch('/api/academy/redeem-course-code', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-device-id': deviceId,
+        },
         body: JSON.stringify({
           code: clean,
           courseId: courseKey,
-          studentId: studentId || undefined,
+          studentId,
+          deviceId,
           studentName: studentName || undefined,
           studentGrade: studentGrade || course.grade || undefined,
         }),

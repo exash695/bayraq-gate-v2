@@ -93,39 +93,16 @@ export const BayraqAcademyHub: React.FC<BayraqAcademyHubProps> = ({
 }) => {
   // Student Profile (Name + Grade + Unlocked Course IDs) — NO code required to enter!
   const [studentProfile, setStudentProfile] = useState<AcademyStudentProfile | null>(() => {
-    const existing = loadLocalAcademyStudentProfile();
-    if (existing) {
-      if (isStudentAuthenticated && !existing.unlockedCourseIds.includes('ALL')) {
-        const legacyCode = String(studentInfo?.code || '').trim().toUpperCase();
-        if (legacyCode) {
-          return {
-            ...existing,
-            unlockedCourseIds: Array.from(new Set([...existing.unlockedCourseIds, 'ALL'])),
-            unlockedCodes: { ...existing.unlockedCodes, ALL: legacyCode },
-          };
-        }
-      }
-      return existing;
-    }
-
-    if (isStudentAuthenticated && studentInfo) {
-      const legacyCode = String(studentInfo?.code || '').trim().toUpperCase();
-      return {
-        id: String(studentInfo?.id || `acad_stu_${Date.now()}`),
-        name: String(studentInfo?.studentName || studentInfo?.name || 'طالب الأكاديمية'),
-        grade: String(studentInfo?.grade || 'السادس العلمي'),
-        unlockedCourseIds: legacyCode ? ['ALL'] : [],
-        unlockedCodes: legacyCode ? { ALL: legacyCode } : {},
-        updatedAt: new Date().toISOString(),
-      };
-    }
-
-    return null;
+    return loadLocalAcademyStudentProfile();
   });
 
   // Onboarding form state (when student enters Academy for the first time)
-  const [setupName, setSetupName] = useState(studentProfile?.name || '');
-  const [setupGrade, setSetupGrade] = useState(studentProfile?.grade || 'السادس العلمي');
+  const [setupName, setSetupName] = useState(
+    studentProfile?.name || String(studentInfo?.studentName || studentInfo?.name || '').trim()
+  );
+  const [setupGrade, setSetupGrade] = useState(
+    studentProfile?.grade || String(studentInfo?.grade || 'السادس العلمي')
+  );
   const [setupError, setSetupError] = useState('');
 
   // Profile editor state (inside Profile tab)
