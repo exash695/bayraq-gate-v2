@@ -11034,40 +11034,54 @@ async function startServer() {
       const incomingDeviceId = (req.body?.deviceId || (req.headers['x-device-id'] as string) || '').trim();
       const secSettings = await getSecuritySettings();
       const allowMulti = secSettings.allowMultiDeviceLogin !== false;
+      const isEmailLogin = identifier.includes('@');
       const isDeveloperAccount = DEVELOPER_EMAILS.includes(identifier);
 
       let userList: any[] = [];
-      const cleanPhone = formatPhoneForWhatsApp(identifier);
-      const rawDigits = identifier.replace(/[^0-9]/g, '');
+      const cleanPhone = isEmailLogin ? '' : formatPhoneForWhatsApp(identifier);
+      const rawDigits = isEmailLogin ? '' : identifier.replace(/[^0-9]/g, '');
       const raw7Phone = rawDigits.replace(/^0+/, '').replace(/^964/, '');
       const zero7Phone = raw7Phone ? '0' + raw7Phone : '';
 
       try {
-        const queryConditions = [
-          eq(users.email, identifier),
-          eq(users.phone, identifier),
-          eq(users.phone, cleanPhone)
-        ];
-        if (raw7Phone) {
-          queryConditions.push(
-            eq(users.phone, raw7Phone),
-            eq(users.id, `usr_p_${raw7Phone}`),
-            ilike(users.phone, `%${raw7Phone}%`)
-          );
-        }
-        if (zero7Phone) {
-          queryConditions.push(
-            eq(users.phone, zero7Phone),
-            ilike(users.phone, `%${zero7Phone}%`)
-          );
-        }
+        if (isEmailLogin) {
+          userList = await db.select().from(users).where(ilike(users.email, identifier));
+        } else {
+          const queryConditions = [
+            eq(users.email, identifier),
+            eq(users.phone, identifier),
+            cleanPhone ? eq(users.phone, cleanPhone) : undefined
+          ].filter(Boolean) as any[];
+          if (raw7Phone && raw7Phone.length >= 7) {
+            queryConditions.push(
+              eq(users.phone, raw7Phone),
+              eq(users.id, `usr_p_${raw7Phone}`),
+              ilike(users.phone, `%${raw7Phone}%`)
+            );
+          }
+          if (zero7Phone && zero7Phone.length >= 8) {
+            queryConditions.push(
+              eq(users.phone, zero7Phone),
+              ilike(users.phone, `%${zero7Phone}%`)
+            );
+          }
 
-        userList = await db.select().from(users).where(or(...queryConditions));
+          if (queryConditions.length > 0) {
+            userList = await db.select().from(users).where(or(...queryConditions));
+          }
+        }
       } catch (dbErr) {
         console.warn("DB select failed during login:", dbErr);
       }
 
-      let user = userList && userList.length > 0 ? userList[0] : null;
+      let user = userList && userList.length > 0
+        ? (isDeveloperAccount
+            ? (userList.find((u: any) => String(u.email || '').toLowerCase().trim() === identifier && u.id === 'dev_mntzr_main')
+              || userList.find((u: any) => String(u.email || '').toLowerCase().trim() === identifier && u.role === 'developer')
+              || userList.find((u: any) => String(u.email || '').toLowerCase().trim() === identifier)
+              || userList[0])
+            : userList[0])
+        : null;
 
       // Fallback 1: If user not found in users table, check parent_accounts in firestore_docs mirror
       if (!user && raw7Phone) {
@@ -11253,13 +11267,29 @@ async function startServer() {
         }
       }
 
-      // Developer bypass: Check email explicitly to ensure the developer is NEVER locked out
-      const isDevEmail = isDeveloperAccount || user.email?.toLowerCase() === 'mntzralghanm527@gmail.com';
-      if (isDevEmail && (!user.schoolId || user.schoolId === 'general')) {
-        user.schoolId = 'school1';
-        try {
-          await db.update(users).set({ schoolId: 'school1' }).where(eq(users.id, user.id));
-        } catch (e) {}
+      // Developer bypass & self-heal: ensure developer account ALWAYS has canonical role/name/email and is NEVER locked out
+      const isDevEmail = isDeveloperAccount || DEVELOPER_EMAILS.includes(String(user.email || '').toLowerCase().trim());
+      if (isDevEmail) {
+        const canonicalDevName = 'المهندس منتظر (المطور العام)';
+        const needsDevRepair =
+          user.role !== 'developer' ||
+          user.name !== canonicalDevName ||
+          !user.schoolId ||
+          user.schoolId === 'general';
+        user.role = 'developer';
+        user.name = canonicalDevName;
+        if (!user.schoolId || user.schoolId === 'general') {
+          user.schoolId = 'school1';
+        }
+        if (needsDevRepair) {
+          try {
+            await db.update(users).set({
+              role: 'developer',
+              name: canonicalDevName,
+              schoolId: user.schoolId
+            }).where(eq(users.id, user.id));
+          } catch (e) {}
+        }
       }
       
       if (user.role !== 'developer' && user.role !== 'superadmin' && !isDevEmail) {
@@ -11288,7 +11318,7 @@ async function startServer() {
       }
 
       // Enrich parent name if studentName exists in firestore_docs or students table
-      if (user.role === 'parent') {
+      if (user.role === 'parent' && !isDevEmail) {
         let foundStudentName = '';
         const currentName = String(user.name || '');
         const isGenericOrPhone = !currentName || currentName === 'ولي أمر' || currentName.includes('(') || /\d{7,}/.test(currentName);
@@ -11370,18 +11400,22 @@ async function startServer() {
       let user;
       if (userList && userList.length > 0) {
         user = userList[0];
-        if (isDevEmail && user.role !== 'developer') {
-          user.role = 'developer';
-          try {
-            await db.update(users).set({ role: 'developer' }).where(eq(users.id, user.id));
-          } catch (e) {}
+        if (isDevEmail) {
+          const canonicalDevName = 'المهندس منتظر (المطور العام)';
+          if (user.role !== 'developer' || user.name !== canonicalDevName) {
+            user.role = 'developer';
+            user.name = canonicalDevName;
+            try {
+              await db.update(users).set({ role: 'developer', name: canonicalDevName }).where(eq(users.id, user.id));
+            } catch (e) {}
+          }
         }
       } else {
         const userId = isDevEmail ? 'dev_mntzr_main' : `usr_google_${Date.now()}`;
         const newUser = {
           id: userId,
           email: targetEmail,
-          name: name || (isDevEmail ? 'المهندس منتظر (المطور العام)' : targetEmail.split('@')[0]),
+          name: isDevEmail ? 'المهندس منتظر (المطور العام)' : (name || targetEmail.split('@')[0]),
           role: isDevEmail ? 'developer' : 'student',
           schoolId: 'general',
           photo: photoURL || null,
@@ -13044,7 +13078,16 @@ app.delete('/api/system_errors/:id', async (req, res) => {
       const userList = await db.select().from(users).where(eq(users.id, id));
       if (userList.length > 0) {
         const u = userList[0];
-        const userData = { ...u, uid: u.id, displayName: u.name };
+        const isDevRow = DEVELOPER_EMAILS.includes(String(u.email || '').toLowerCase().trim());
+        const userData = isDevRow
+          ? {
+              ...u,
+              uid: u.id,
+              role: 'developer',
+              name: 'المهندس منتظر (المطور العام)',
+              displayName: 'المهندس منتظر (المطور العام)'
+            }
+          : { ...u, uid: u.id, displayName: u.name };
         return res.json({ success: true, user: userData, data: userData });
       }
 
@@ -13150,12 +13193,21 @@ app.delete('/api/system_errors/:id', async (req, res) => {
       
       const existing = await db.select().from(users).where(eq(users.id, id));
       if (existing.length > 0) {
+        const isExistingDev = DEVELOPER_EMAILS.includes(String(existing[0].email || '').toLowerCase().trim());
+        if (isExistingDev) {
+          userToInsert.role = 'developer';
+          userToInsert.name = 'المهندس منتظر (المطور العام)';
+        }
         await db.update(users).set({
           name: userToInsert.name,
           role: userToInsert.role,
           schoolId: userToInsert.schoolId,
         }).where(eq(users.id, id));
       } else {
+        if (DEVELOPER_EMAILS.includes(String(userToInsert.email || '').toLowerCase().trim())) {
+          userToInsert.role = 'developer';
+          userToInsert.name = 'المهندس منتظر (المطور العام)';
+        }
         await db.insert(users).values(userToInsert);
       }
 
@@ -13173,18 +13225,19 @@ app.delete('/api/system_errors/:id', async (req, res) => {
       
       const existing = await db.select().from(users).where(eq(users.id, id));
       if (existing.length > 0) {
+        const isExistingDev = DEVELOPER_EMAILS.includes(String(existing[0].email || '').toLowerCase().trim());
         const updatePayload: any = {};
-        if (updates.name || updates.displayName) updatePayload.name = updates.name || updates.displayName;
-        if (updates.role) updatePayload.role = updates.role;
+        if (!isExistingDev && (updates.name || updates.displayName)) updatePayload.name = updates.name || updates.displayName;
+        if (!isExistingDev && updates.role) updatePayload.role = updates.role;
         if (updates.schoolId) updatePayload.schoolId = updates.schoolId;
-        if (updates.email) updatePayload.email = updates.email;
-        if (updates.isBanned !== undefined) updatePayload.isBanned = updates.isBanned;
+        if (!isExistingDev && updates.email) updatePayload.email = updates.email;
+        if (!isExistingDev && updates.isBanned !== undefined) updatePayload.isBanned = updates.isBanned;
         if (updates.canPost !== undefined) updatePayload.canPost = updates.canPost;
         if (updates.canComment !== undefined) updatePayload.canComment = updates.canComment;
         if (updates.deviceId !== undefined) updatePayload.deviceId = updates.deviceId;
         if (updates.lastLogin !== undefined) updatePayload.lastLogin = updates.lastLogin;
-        if (updates.studentCode !== undefined) updatePayload.studentCode = updates.studentCode;
-        if (updates.parentCode !== undefined) updatePayload.parentCode = updates.parentCode;
+        if (!isExistingDev && updates.studentCode !== undefined) updatePayload.studentCode = updates.studentCode;
+        if (!isExistingDev && updates.parentCode !== undefined) updatePayload.parentCode = updates.parentCode;
         if (Object.keys(updatePayload).length > 0) {
           await db.update(users).set(updatePayload).where(eq(users.id, id));
           realtimeServerInstance?.broadcastManual('users', id, 'UPDATE', { id, ...updatePayload });
@@ -13214,18 +13267,19 @@ app.delete('/api/system_errors/:id', async (req, res) => {
       
       const existing = await db.select().from(users).where(eq(users.id, id));
       if (existing.length > 0) {
+        const isExistingDev = DEVELOPER_EMAILS.includes(String(existing[0].email || '').toLowerCase().trim());
         const updatePayload: any = {};
-        if (updates.name || updates.displayName) updatePayload.name = updates.name || updates.displayName;
-        if (updates.role) updatePayload.role = updates.role;
+        if (!isExistingDev && (updates.name || updates.displayName)) updatePayload.name = updates.name || updates.displayName;
+        if (!isExistingDev && updates.role) updatePayload.role = updates.role;
         if (updates.schoolId) updatePayload.schoolId = updates.schoolId;
-        if (updates.email) updatePayload.email = updates.email;
-        if (updates.isBanned !== undefined) updatePayload.isBanned = updates.isBanned;
+        if (!isExistingDev && updates.email) updatePayload.email = updates.email;
+        if (!isExistingDev && updates.isBanned !== undefined) updatePayload.isBanned = updates.isBanned;
         if (updates.canPost !== undefined) updatePayload.canPost = updates.canPost;
         if (updates.canComment !== undefined) updatePayload.canComment = updates.canComment;
         if (updates.deviceId !== undefined) updatePayload.deviceId = updates.deviceId;
         if (updates.lastLogin !== undefined) updatePayload.lastLogin = updates.lastLogin;
-        if (updates.studentCode !== undefined) updatePayload.studentCode = updates.studentCode;
-        if (updates.parentCode !== undefined) updatePayload.parentCode = updates.parentCode;
+        if (!isExistingDev && updates.studentCode !== undefined) updatePayload.studentCode = updates.studentCode;
+        if (!isExistingDev && updates.parentCode !== undefined) updatePayload.parentCode = updates.parentCode;
         if (Object.keys(updatePayload).length > 0) {
           await db.update(users).set(updatePayload).where(eq(users.id, id));
           realtimeServerInstance?.broadcastManual('users', id, 'UPDATE', { id, ...updatePayload });
@@ -13561,15 +13615,24 @@ app.delete('/api/system_errors/:id', async (req, res) => {
       const userList = await db.select().from(users).where(eq(users.id, decoded.uid));
       if (userList.length > 0) {
         const u = userList[0];
+        const isDevRow = DEVELOPER_EMAILS.includes(String(u.email || '').toLowerCase().trim());
+        if (isDevRow && (u.role !== 'developer' || u.name !== 'المهندس منتظر (المطور العام)')) {
+          try {
+            await db.update(users).set({
+              role: 'developer',
+              name: 'المهندس منتظر (المطور العام)'
+            }).where(eq(users.id, u.id));
+          } catch (e) {}
+        }
         return res.json({ 
           success: true, 
           user: { 
             uid: u.id, 
             id: u.id,
             email: u.email, 
-            displayName: u.name, 
-            name: u.name,
-            role: u.role, 
+            displayName: isDevRow ? 'المهندس منتظر (المطور العام)' : u.name, 
+            name: isDevRow ? 'المهندس منتظر (المطور العام)' : u.name,
+            role: isDevRow ? 'developer' : u.role, 
             schoolId: u.schoolId,
             grade: decoded.grade || 'سادس علمي'
           } 

@@ -550,12 +550,11 @@ export default function App() {
       customAuth.getCurrentUser()?.email ||
       auth.currentUser?.email ||
       user?.email ||
-      userProfile?.email ||
       ""
     ).toLowerCase().trim();
 
     return isStrictDeveloperEmail(activeEmail);
-  }, [user, userProfile?.email]);
+  }, [user]);
 
   useEffect(() => {
     devPreviewActiveRef.current = Boolean(devPreviewSession && isDevUserActive);
@@ -691,7 +690,7 @@ export default function App() {
       new Map(notifications.map((n) => [n.id, n])).values(),
     );
     const isAdmin = portalType?.startsWith('admin');
-    const activeNotifEmail = (userProfile?.email || auth.currentUser?.email || '').toLowerCase().trim();
+    const activeNotifEmail = (customAuth.getCurrentUser()?.email || auth.currentUser?.email || user?.email || '').toLowerCase().trim();
     const isDev = Boolean(activeNotifEmail && STRICT_DEV_EMAILS.includes(activeNotifEmail));
 
     return list.filter((n: any) => {
@@ -1891,7 +1890,7 @@ export default function App() {
       setUser(currentUser);
       setAuthReady(true);
       if (currentUser) {
-        const isDevAccount = isStrictDeveloperEmail(currentUser.email) || currentUser.role === "developer" || currentUser.role === "dev" || currentUser.role === "superadmin";
+        const isDevAccount = isStrictDeveloperEmail(currentUser.email);
 
         setUserProfile((prev: any) => {
           if (isStrictDeveloperEmail(currentUser.email)) {
@@ -2020,17 +2019,7 @@ export default function App() {
 
         const profileData = docSnap.data();
         
-        const devEmails = [
-          'mntzralghanm527@gmail.com',
-          'mntzr.alghanm527@gmail.com',
-          'mntzralghanm527@googlemail.com',
-          'mntzr.alghanm527@googlemail.com',
-          'abdulradhaalmayali@gmail.com'
-        ];
-        const isDevUserEmail = Boolean(
-          (user.email && devEmails.includes(user.email.toLowerCase().trim())) ||
-          (profileData.email && devEmails.includes(profileData.email.toLowerCase().trim()))
-        );
+        const isDevUserEmail = isStrictDeveloperEmail(user.email);
 
         if (isDevUserEmail) {
           profileData.role = "developer";
@@ -2039,6 +2028,11 @@ export default function App() {
           profileData.email = "mntzralghanm527@gmail.com";
           profileData.isDeveloper = true;
           profileData.isAdmin = true;
+        } else {
+          delete profileData.isDeveloper;
+          if (profileData.role === "developer" || profileData.role === "dev") {
+            profileData.role = "student";
+          }
         }
 
         // Fix for users who were accidentally named 'الحساب الحالي' during the previous broken login state
@@ -2175,7 +2169,7 @@ export default function App() {
                 setIsSchoolVerified(true);
               }
             }
-          } else if (profileData.role === "developer" || profileData.role === "dev" || profileData.role === "superadmin") {
+          } else if (isStrictDeveloperEmail(user.email)) {
             if (!devPreviewActiveRef.current) {
               setPortalType("developer");
               safeStorage.setItem("bayraq_user_role", "developer");
@@ -2988,10 +2982,10 @@ export default function App() {
   // School suspension status is synchronized by the primary school status listener above
 
   const renderContent = () => {
-    const isAuthDevEmail = auth.currentUser?.email?.toLowerCase() === 'mntzralghanm527@gmail.com';
-    const isProfileDevEmail = userProfile?.email?.toLowerCase() === 'mntzralghanm527@gmail.com';
-    const isDeveloperEmail = isAuthDevEmail || isProfileDevEmail;
-    const isDevOrSuper = portalType === 'developer' || portalType === 'superadmin' || isDeveloperEmail;
+    const isDeveloperEmail = isStrictDeveloperEmail(
+      customAuth.getCurrentUser()?.email || auth.currentUser?.email || user?.email || ""
+    );
+    const isDevOrSuper = isDeveloperEmail;
 
     if (suspendedSchoolName && !isDevOrSuper) {
       return (
@@ -5603,7 +5597,12 @@ export default function App() {
     );
   }
 
-  const activeEmailForBypass = (auth.currentUser?.email || userProfile?.email || "").toLowerCase().trim();
+  const activeEmailForBypass = (
+    customAuth.getCurrentUser()?.email ||
+    auth.currentUser?.email ||
+    user?.email ||
+    ""
+  ).toLowerCase().trim();
   const isDevBypassSection = Boolean(
     activeEmailForBypass && STRICT_DEV_EMAILS.includes(activeEmailForBypass)
   );

@@ -38,6 +38,7 @@ import {
   storage,
 } from "../lib/firebase";
 import { handleFirestoreError, OperationType } from "../lib/firestoreUtils";
+import { customAuth, isStrictDeveloperEmail } from "../services/customAuthService";
 import { academicService } from "../services/academicService";
 import { staffService } from "../services/staffService";
 import { compressImage } from "../utils/imageCompressor";
@@ -677,7 +678,9 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
     return Array.isArray(schoolConfigData?.disabledModules) ? schoolConfigData.disabledModules : [];
   }, [schoolConfigData]);
 
-  const isSuperAdmin = auth.currentUser?.email === "mntzralghanm527@gmail.com" || userProfile?.email === "mntzralghanm527@gmail.com";
+  const isSuperAdmin = isStrictDeveloperEmail(
+    customAuth.getCurrentUser()?.email || auth.currentUser?.email || ""
+  );
   const { settings: secSettings } = useSecuritySettings();
   const effectiveRole = isTeacher ? 'teacher' : (userProfile?.role || 'student');
   const rolePrefix = effectiveRole;
@@ -7857,6 +7860,7 @@ export const SchoolPlatform: React.FC<SchoolPlatformProps> = ({
       }
       
       case "dev_dashboard":
+        if (!isSuperAdmin) return null;
         return <DevDashboard schoolId={resolvedSchoolId} userProfile={userProfile} showToast={showToast} />;
 
       case "schedule":

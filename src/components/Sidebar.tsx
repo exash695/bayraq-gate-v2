@@ -247,7 +247,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const activeSidebarEmail = (
     customAuth.getCurrentUser()?.email ||
     auth.currentUser?.email ||
-    userProfile?.email ||
     ''
   ).toLowerCase().trim();
   const isDev = isStrictDeveloperEmail(activeSidebarEmail);

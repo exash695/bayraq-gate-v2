@@ -105,7 +105,6 @@ export default function DevDashboard({ schoolId, userProfile, showToast, onBack 
   const activeDevEmail = (
     customAuth.getCurrentUser()?.email ||
     auth.currentUser?.email ||
-    userProfile?.email ||
     ""
   ).toLowerCase().trim();
   const isAuthorizedDev = isStrictDeveloperEmail(activeDevEmail);
