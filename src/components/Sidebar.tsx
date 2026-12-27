@@ -26,7 +26,7 @@ import {
 import { UnitId, AppSection, UserProgress } from '../types';
 import { translations } from '../lib/translations';
 import { auth, db, doc, deleteDoc } from '../lib/firebase';
-import { customAuth } from '../services/customAuthService';
+import { customAuth, isStrictDeveloperEmail } from '../services/customAuthService';
 import { safeStorage } from '../lib/storage';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -244,14 +244,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const isRtl = language === 'ar';
-  const DEV_EMAILS = [
-    'mntzralghanm527@gmail.com',
-    'mntzr.alghanm527@gmail.com',
-    'mntzralghanm527@googlemail.com',
-    'mntzr.alghanm527@googlemail.com'
-  ];
-  const activeSidebarEmail = (userProfile?.email || auth.currentUser?.email || '').toLowerCase().trim();
-  const isDev = Boolean(activeSidebarEmail && DEV_EMAILS.includes(activeSidebarEmail));
+  const activeSidebarEmail = (
+    customAuth.getCurrentUser()?.email ||
+    auth.currentUser?.email ||
+    userProfile?.email ||
+    ''
+  ).toLowerCase().trim();
+  const isDev = isStrictDeveloperEmail(activeSidebarEmail);
 
   const unreadCount = notifications.filter(n => !n.read).length;
 
@@ -516,7 +515,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               }}
             />
 
-            {(userProfile?.role === 'student' || !userProfile?.role) && (
+            {((portalType === 'student') || (!isDev && (userProfile?.role === 'student' || !userProfile?.role))) && (
               <>
                 <MenuItem 
                   label="📡 رادار الذكاء"

@@ -315,7 +315,8 @@ async function startServer() {
             name: decoded.name || decoded.displayName || null,
             role: isDev ? 'developer' : (decoded.role === 'developer' ? 'teacher' : (decoded.role || 'student')),
             schoolId: decoded.schoolId || null,
-            isDeveloper: isDev
+            isDeveloper: isDev,
+            isDeveloperJwt: isDev
           };
           return next();
         } catch (jwtErr) {
@@ -9789,6 +9790,7 @@ async function startServer() {
       const incomingDeviceId = (req.body?.deviceId || (req.headers['x-device-id'] as string) || '').trim();
       const secSettings = await getSecuritySettings();
       const allowMulti = secSettings.allowMultiDeviceLogin !== false;
+      const isDevPreview = Boolean(req.body?.previewMode === true && req.user?.isDeveloperJwt === true);
 
       const cleanCode = code.trim().toUpperCase();
       
@@ -10081,7 +10083,7 @@ async function startServer() {
                   message: 'كود اشتراك الدورات يُفعَّل حصراً لمرة واحدة داخل الدورة المطلوبة في أكاديمية بيرق الرقمية.'
                 });
               }
-              if (act.used) {
+              if (act.used && !isDevPreview) {
                 return res.status(409).json({
                   success: false,
                   message: 'عذراً، هذا الكود تم استخدامه مسبقاً من قبل طالب آخر.'
@@ -10125,14 +10127,14 @@ async function startServer() {
           return res.status(400).json({ success: false, isBanned: true, message: 'ACCOUNT_BANNED' });
         }
 
-        if (!allowMulti && tch.deviceId && incomingDeviceId && tch.deviceId !== incomingDeviceId) {
+        if (!isDevPreview && !allowMulti && tch.deviceId && incomingDeviceId && tch.deviceId !== incomingDeviceId) {
           return res.status(403).json({
             success: false,
             message: 'MULTI_DEVICE_NOT_ALLOWED',
             error: 'الدخول من أكثر من جهاز غير مسموح به لهذا الحساب وفقاً للسياسات الأمنية الحالية للمنظومة.'
           });
         }
-        if (!tch.deviceId && incomingDeviceId) {
+        if (!isDevPreview && !tch.deviceId && incomingDeviceId) {
           db.update(teachers).set({ deviceId: incomingDeviceId, lastLogin: new Date() }).where(eq(teachers.id, tch.id)).catch(() => {});
         }
         clearFailedAuthAttempt(req);
@@ -10194,15 +10196,15 @@ async function startServer() {
           });
         }
 
-        if (effectiveRole === 'student' && act.used) {
+        if (!isDevPreview && effectiveRole === 'student' && act.used) {
           return res.status(409).json({
             success: false,
             message: 'عذراً، هذا الكود تم استخدامه مسبقاً من قبل طالب آخر.'
           });
         }
 
-        // Mark activation code as used atomically for student vouchers
-        if (!act.used) {
+        // Mark activation code as used atomically for student vouchers (skip during verified developer preview)
+        if (!isDevPreview && !act.used) {
           const updatedAct = await db
             .update(activation_codes)
             .set({ used: true, usedBy: incomingDeviceId || act.usedBy || null })
@@ -10307,14 +10309,14 @@ async function startServer() {
           return res.status(400).json({ success: false, isBanned: true, message: 'ACCOUNT_BANNED' });
         }
 
-        if (!allowMulti && stu.deviceId && incomingDeviceId && stu.deviceId !== incomingDeviceId) {
+        if (!isDevPreview && !allowMulti && stu.deviceId && incomingDeviceId && stu.deviceId !== incomingDeviceId) {
           return res.status(403).json({
             success: false,
             message: 'MULTI_DEVICE_NOT_ALLOWED',
             error: 'الدخول من أكثر من جهاز غير مسموح به لهذا الحساب وفقاً للسياسات الأمنية الحالية للمنظومة.'
           });
         }
-        if (!stu.deviceId && incomingDeviceId) {
+        if (!isDevPreview && !stu.deviceId && incomingDeviceId) {
           db.update(students).set({ deviceId: incomingDeviceId, lastLogin: new Date() }).where(eq(students.id, stu.id)).catch(() => {});
         }
         clearFailedAuthAttempt(req);

@@ -17,7 +17,8 @@ import {
   addDoc, serverTimestamp, query, orderBy, onSnapshot, where, limit,
   updateDoc, deleteField, getCountFromServer, arrayUnion, collectionGroup
 } from "../lib/firebase";
-import { db } from "../lib/firebase";
+import { db, auth } from "../lib/firebase";
+import { customAuth, isStrictDeveloperEmail } from "../services/customAuthService";
 import { handleFirestoreError, OperationType } from "../lib/firestoreUtils";
 import { BerqCharacter, getBerqImageUrl, isVideoUrl, POSE_ALIASES_MAP, updateGlobalPoses, subscribeToPoseOverrides, initPoseOverrides, resolveMediaUrl } from "./BerqCharacterManager";
 import { resolveApiUrl } from "../lib/serverConfig";
@@ -101,14 +102,13 @@ const iraqRegions: Record<string, string[]> = {
 };
 
 export default function DevDashboard({ schoolId, userProfile, showToast, onBack }: DevDashboardProps) {
-  const STRICT_DEV_EMAILS = [
-    'mntzralghanm527@gmail.com',
-    'mntzr.alghanm527@gmail.com',
-    'mntzralghanm527@googlemail.com',
-    'mntzr.alghanm527@googlemail.com'
-  ];
-  const activeDevEmail = (userProfile?.email || auth.currentUser?.email || "").toLowerCase().trim();
-  const isAuthorizedDev = Boolean(activeDevEmail && STRICT_DEV_EMAILS.includes(activeDevEmail));
+  const activeDevEmail = (
+    customAuth.getCurrentUser()?.email ||
+    auth.currentUser?.email ||
+    userProfile?.email ||
+    ""
+  ).toLowerCase().trim();
+  const isAuthorizedDev = isStrictDeveloperEmail(activeDevEmail);
 
   if (!isAuthorizedDev) {
     return (

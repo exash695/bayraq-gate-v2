@@ -37,6 +37,52 @@ export function getOrCreateDeviceId(): string {
   }
 }
 
+export const STRICT_DEV_EMAILS = [
+  'mntzralghanm527@gmail.com',
+  'mntzr.alghanm527@gmail.com',
+  'mntzralghanm527@googlemail.com',
+  'mntzr.alghanm527@googlemail.com'
+];
+
+export function isStrictDeveloperEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return STRICT_DEV_EMAILS.includes(String(email).toLowerCase().trim());
+}
+
+export const DEV_PREVIEW_SESSION_KEY = 'bairaq_dev_preview_session';
+
+export function clearStalePortalCaches(options?: { preserveAuthTokens?: boolean }): void {
+  try {
+    const keysToClear = [
+      'bairaq_primary_user_session',
+      'bayraq_user_role',
+      's6_verified_student_info',
+      'bayraq_cached_user_profile',
+      's6_cached_teacher_data',
+      's6_selectedSchoolId',
+      's6_isSchoolVerified',
+      's6_portalType',
+      's6_selected_student_grade',
+      's6_target_parent_tab',
+      's6_target_tab',
+      's6_target_control_tab',
+      's6_target_ai_tool',
+      's6_preferred_school'
+    ];
+    if (!options?.preserveAuthTokens) {
+      // Only portal/role caches above are cleared here; auth tokens are replaced by caller
+    }
+    keysToClear.forEach((k) => {
+      try {
+        localStorage.removeItem(k);
+      } catch {}
+    });
+    try {
+      sessionStorage.removeItem(DEV_PREVIEW_SESSION_KEY);
+    } catch {}
+  } catch {}
+}
+
 class CustomAuthService {
   private tokenKey = 'bairaq_jwt_token';
   private cachedUserKey = 'bairaq_cached_auth_user';
@@ -49,12 +95,32 @@ class CustomAuthService {
       const token = localStorage.getItem(this.tokenKey);
       const cached = localStorage.getItem(this.cachedUserKey);
       if (token && cached) {
-        this.currentUser = JSON.parse(cached);
+        const parsed = JSON.parse(cached);
+        if (parsed && isStrictDeveloperEmail(parsed.email)) {
+          parsed.role = 'developer';
+          parsed.displayName = 'المهندس منتظر (المطور العام)';
+          parsed.name = 'المهندس منتظر (المطور العام)';
+        }
+        this.currentUser = parsed;
       }
     } catch (e) {
       console.warn('[customAuth] Synchronous session restore notice:', e);
     }
     this.restoreSession();
+  }
+
+  private normalizeAuthenticatedUser(user: any): any {
+    if (!user) return user;
+    if (isStrictDeveloperEmail(user.email)) {
+      return {
+        ...user,
+        email: String(user.email).toLowerCase().trim(),
+        role: 'developer',
+        displayName: 'المهندس منتظر (المطور العام)',
+        name: 'المهندس منتظر (المطور العام)'
+      };
+    }
+    return user;
   }
 
   private async restoreSession() {
@@ -87,9 +153,11 @@ class CustomAuthService {
         }
 
         if (data && data.success) {
-          this.currentUser = data.user;
+          const normalizedUser = this.normalizeAuthenticatedUser(data.user);
+          this.currentUser = normalizedUser;
           try {
-            localStorage.setItem(this.cachedUserKey, JSON.stringify(data.user));
+            localStorage.setItem(this.cachedUserKey, JSON.stringify(normalizedUser));
+            localStorage.setItem('bayraq_custom_auth_user', JSON.stringify(normalizedUser));
           } catch (e) {}
           this.notifyListeners();
           return;
@@ -159,34 +227,54 @@ class CustomAuthService {
       }
       throw new Error(data.error || data.message || 'بيانات الدخول غير صحيحة');
     }
+
+    // Clear any leftover student/parent/teacher/admin test sessions before persisting the email account
+    clearStalePortalCaches();
+    const normalizedUser = this.normalizeAuthenticatedUser(data.user);
     
     localStorage.setItem(this.tokenKey, data.token);
+    localStorage.setItem('s6_user_logged_out', 'false');
     try {
-      localStorage.setItem(this.cachedUserKey, JSON.stringify(data.user));
-      localStorage.setItem('bayraq_custom_auth_user', JSON.stringify(data.user));
-      if (data.user?.role !== 'teacher') {
-        localStorage.removeItem('s6_cached_teacher_data');
+      localStorage.setItem(this.cachedUserKey, JSON.stringify(normalizedUser));
+      localStorage.setItem('bayraq_custom_auth_user', JSON.stringify(normalizedUser));
+      if (isStrictDeveloperEmail(normalizedUser?.email)) {
+        localStorage.setItem('bayraq_user_role', 'developer');
+        localStorage.setItem('s6_portalType', 'developer');
+        localStorage.setItem('s6_activeSection', 'hub');
+      } else if (normalizedUser?.role) {
+        localStorage.setItem('bayraq_user_role', normalizedUser.role);
       }
     } catch (e) {}
-    this.currentUser = data.user;
+    this.currentUser = normalizedUser;
     this.notifyListeners();
-    return data.user;
+    return normalizedUser;
   }
 
-  public async loginWithCode(code: string, expectedSchoolId?: string): Promise<CustomUser> {
+  public async loginWithCode(
+    code: string,
+    expectedSchoolId?: string,
+    options?: { previewOnly?: boolean }
+  ): Promise<CustomUser & { __isDeveloperPreview?: boolean }> {
     const deviceId = getOrCreateDeviceId();
     const cleanCode = code.trim().toUpperCase();
+    const existingToken = localStorage.getItem(this.tokenKey);
+    const isDevSession = Boolean(
+      options?.previewOnly ||
+      isStrictDeveloperEmail(this.currentUser?.email)
+    );
 
     const res = await fetch(resolveApiUrl('/api/auth/login-code'), {
       method: 'POST',
       headers: { 
         'Content-Type': 'application/json',
-        'x-device-id': deviceId
+        'x-device-id': deviceId,
+        ...(isDevSession && existingToken ? { 'Authorization': `Bearer ${existingToken}` } : {})
       },
       body: JSON.stringify({ 
         code: cleanCode, 
         schoolId: expectedSchoolId?.trim(), 
-        deviceId
+        deviceId,
+        previewMode: isDevSession
       })
     });
     const data = await res.json();
@@ -204,8 +292,17 @@ class CustomAuthService {
       }
       throw new Error(data.error || data.message || 'كود الدخول غير صحيح');
     }
+
+    // If the developer is testing a code inside the app, NEVER overwrite their developer JWT/session!
+    if (isDevSession) {
+      return {
+        ...data.user,
+        __isDeveloperPreview: true
+      };
+    }
     
     localStorage.setItem(this.tokenKey, data.token);
+    localStorage.setItem('s6_user_logged_out', 'false');
     try {
       localStorage.setItem(this.cachedUserKey, JSON.stringify(data.user));
       localStorage.setItem('bayraq_custom_auth_user', JSON.stringify(data.user));
@@ -274,7 +371,13 @@ class CustomAuthService {
     if (!data.success) {
       throw new Error(data.message || 'فشل تفعيل الحساب');
     }
+    clearStalePortalCaches();
     localStorage.setItem(this.tokenKey, data.token);
+    localStorage.setItem('s6_user_logged_out', 'false');
+    try {
+      localStorage.setItem(this.cachedUserKey, JSON.stringify(data.user));
+      localStorage.setItem('bayraq_custom_auth_user', JSON.stringify(data.user));
+    } catch (e) {}
     this.currentUser = data.user;
     this.notifyListeners();
     return data.user;
@@ -302,10 +405,24 @@ class CustomAuthService {
     if (!data.success) {
       throw new Error(data.message || 'فشل تسجيل الدخول عبر Google');
     }
+
+    clearStalePortalCaches();
+    const normalizedUser = this.normalizeAuthenticatedUser(data.user);
+
     localStorage.setItem(this.tokenKey, data.token);
-    this.currentUser = data.user;
+    localStorage.setItem('s6_user_logged_out', 'false');
+    try {
+      localStorage.setItem(this.cachedUserKey, JSON.stringify(normalizedUser));
+      localStorage.setItem('bayraq_custom_auth_user', JSON.stringify(normalizedUser));
+      if (isStrictDeveloperEmail(normalizedUser?.email)) {
+        localStorage.setItem('bayraq_user_role', 'developer');
+        localStorage.setItem('s6_portalType', 'developer');
+        localStorage.setItem('s6_activeSection', 'hub');
+      }
+    } catch (e) {}
+    this.currentUser = normalizedUser;
     this.notifyListeners();
-    return data.user;
+    return normalizedUser;
   }
 
   public async forgotPassword(email: string): Promise<{ success: boolean; message: string }> {
@@ -402,6 +519,9 @@ class CustomAuthService {
     localStorage.removeItem('s6_selected_student_grade');
     localStorage.setItem('s6_user_logged_out', 'true');
     localStorage.setItem('s6_activeSection', 'mayadeen');
+    try {
+      sessionStorage.removeItem(DEV_PREVIEW_SESSION_KEY);
+    } catch {}
     this.currentUser = null;
     this.notifyListeners();
   }

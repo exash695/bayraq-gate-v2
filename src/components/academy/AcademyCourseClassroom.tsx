@@ -37,6 +37,7 @@ import {
   hasLectureAccess,
 } from '../../types/academy';
 import { getOrCreateDeviceId } from '../../services/customAuthService';
+import { ProtectedYouTubePlayer } from './ProtectedYouTubePlayer';
 
 interface AcademyCourseClassroomProps {
   course: AcademyCourseDoc;
@@ -525,16 +526,13 @@ export const AcademyCourseClassroom: React.FC<AcademyCourseClassroomProps> = ({
                   </div>
                 ) : canPlaySelected ? (
                   <>
-                    <div className="relative w-full aspect-video rounded-2xl overflow-hidden bg-slate-950 border border-slate-700/60 shadow-[0_12px_35px_rgba(2,6,23,0.6)]">
-                      <iframe
-                        key={activeLectureItem.lecture.videoId}
-                        src={`https://www.youtube.com/embed/${activeLectureItem.lecture.videoId}?rel=0&modestbranding=1`}
-                        title={activeLectureItem.lecture.title}
-                        className="w-full h-full"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-                        allowFullScreen
-                      />
-                    </div>
+                    <ProtectedYouTubePlayer
+                      key={activeLectureItem.lecture.videoId}
+                      videoId={activeLectureItem.lecture.videoId}
+                      title={activeLectureItem.lecture.title}
+                      studentName={studentName}
+                      studentCode={studentCode || studentId}
+                    />
 
                     <div className="bg-[#111B30]/90 border border-slate-700/50 rounded-2xl p-5 space-y-4">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-700/50 pb-3">

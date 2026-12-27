@@ -97,7 +97,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onOpenPrivacy }) => {
           safeStorage.removeItem('bayraq_saved_credential');
         }
 
-        safeStorage.removeItem('bayraq_user_role');
+        if (authMethod === 'email') {
+          const logged = customAuth.getCurrentUser();
+          if (logged?.role !== 'developer') {
+            safeStorage.removeItem('bayraq_user_role');
+          }
+        } else {
+          safeStorage.removeItem('bayraq_user_role');
+        }
         safeStorage.setItem('s6_activeSection', 'hub');
       } else {
         // Registration
@@ -117,7 +124,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onOpenPrivacy }) => {
            return;
         }
         const user = await customAuth.registerWithEmail(formData.email, formData.password, formData.fullName || 'مستخدم جديد', 'student', 'general');
-        safeStorage.removeItem('bayraq_user_role');
+        if (user?.role !== 'developer') {
+          safeStorage.removeItem('bayraq_user_role');
+        }
         safeStorage.setItem('s6_activeSection', 'hub');
         try {
           await setDoc(doc(db, 'users', user.uid), {
